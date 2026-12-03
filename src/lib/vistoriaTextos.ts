@@ -62,14 +62,27 @@ export interface DadosVistoria {
   municipio: string
   documento?: string   // vistoria pedida por órgão: "Ofício nº 722/2026 – PGM"
   orgao?: string       // "Procuradoria-Geral do Município – PGM"
+  iminente?: boolean   // risco iminente marcado no app
 }
 
 // "Rua: José Luciano Alves" -> "Rua José Luciano Alves"
 export const limparEndereco = (e: string) =>
   e.trim().replace(/^(Rua|R\.|Avenida|Av\.?|Travessa|Tv\.?|Beco|Estrada|Ramal|Rodovia|Alameda|Comunidade|Lago)\s*:\s*/i, '$1 ')
 
+// "Rua Tupebas,  1567" / "Rua Tupebas n 1567" -> "Rua Tupebas, nº 1567" (só quando o número vem depois de vírgula ou de "n"/"nº")
+export const padronizarEndereco = (e: string) =>
+  limparEndereco(e).replace(/\s+/g, ' ')
+    .replace(/,\s*(?:n[º°o]?\.?\s*)?(\d+[A-Za-z]?)\s*$/i, ', nº $1')
+    .replace(/\s+n[º°o]?\.?\s*(\d+[A-Za-z]?)\s*$/i, ', nº $1')
+    .replace(/,\s*,/g, ',')
+
 const local = (d: DadosVistoria) =>
-  [limparEndereco(d.endereco), d.bairro.trim() && `bairro ${d.bairro.trim()}`, d.municipio.trim()].filter(Boolean).join(', ')
+  [padronizarEndereco(d.endereco), d.bairro.trim() && `bairro ${d.bairro.trim()}`, d.municipio.trim()].filter(Boolean).join(', ')
+
+// "situado na Rua ...", "situado no Beco ...", "situado em Tefé/AM" (o que não for logradouro conhecido)
+const NA = /^(Rua|Avenida|Av\.|Travessa|Tv\.|Estrada|Rodovia|Alameda|Comunidade|Praça|Vila|Ponte|Escola|Creche)\b/i
+const NO = /^(Beco|Ramal|Lago|Igarapé|Conjunto|Loteamento|Residencial|Porto)\b/i
+const situadoEm = (l: string) => NA.test(l) ? `na ${l}` : NO.test(l) ? `no ${l}` : `em ${l}`
 
 // Ocorrência no meio da frase: "MURO CAIU" -> "muro caiu"; "Ponte Vila Nova" fica como está (só a 1ª letra cai)
 function ocorrenciaNaFrase(oc: string): string {
@@ -88,40 +101,61 @@ export function textoObjeto(d: DadosVistoria): string {
   const atendimento = doc
     ? `, em atendimento ${aoDoc} ${doc}${org && !doc.includes(org) ? `, encaminhad${aoDoc === 'à' ? 'a' : 'o'} ${fem ? 'pela' : 'pelo'} ${org}` : ''}`
     : org ? `, a pedido ${fem ? 'da' : 'do'} ${org}` : ''
-  return `O presente Relatório Técnico de Vistoria tem por finalidade registrar e avaliar a ocorrência de ${oc || '[descreva a ocorrência]'}, ` +
-    `no local situado em ${local(d) || '[endereço]'}${atendimento}, bem como subsidiar os encaminhamentos necessários.`
+  return `O presente Relatório Técnico de Vistoria tem por finalidade registrar e avaliar a ocorrência de ${oc || '[descreva a ocorrência]'} ` +
+    `no local situado ${local(d) ? situadoEm(local(d)) : 'em [endereço]'}${atendimento}, bem como subsidiar os encaminhamentos necessários.`
 }
 
-// Cada órgão vira um item numerado; as outras medidas (uma por linha) entram depois.
-export function itensRecomendacao(orgaos: OrgaoEscolhido[], outrasMedidas: string): string[] {
+// Medidas de proteção imediata (vêm antes dos encaminhamentos e entram na Conclusão)
+const URGENTE = /^(desocupa|interdi|isolamento|evacua|remo[cç][aã]o d[ao]s? (moradores|fam)|retirada d[ao]s? (moradores|fam)|abandono)/i
+
+// "Desocupação do imóvel." -> "Desocupação do imóvel" (uma por linha, sem número nem ponto)
+export function medidasDigitadas(outrasMedidas: string): string[] {
+  return outrasMedidas.split('\n').map(l => l.trim().replace(/^\d+[.)-]\s*/, '').replace(/[.;]+$/, '').trim()).filter(Boolean)
+    .map(s => s.charAt(0).toUpperCase() + s.slice(1))
+}
+
+// Medidas de proteção imediata primeiro; depois cada órgão vira um item numerado; depois as demais medidas.
+export function itensRecomendacao(orgaos: OrgaoEscolhido[], outrasMedidas: string, iminente = false): string[] {
+  const medidas = medidasDigitadas(outrasMedidas)
+  const urgentes = medidas.filter(m => URGENTE.test(m))
+    .map(m => iminente && !/risco/i.test(m) ? `${m}, em razão do risco iminente.` : `${m}.`)
   const itens = orgaos.filter(o => nomeOrgao(o)).map(o => {
     const nome = nomeOrgao(o)
     const fin = o.sigla === 'OUTRO' ? FINALIDADE_OUTRO : (ORGAOS.find(x => x.sigla === o.sigla)?.finalidade || FINALIDADE_OUTRO)
     return `Encaminhamento ${artigo(nome)} ${nome}, ${fin}.`
   })
-  for (const l of outrasMedidas.split('\n')) {
-    const s = l.trim().replace(/^\d+[.)-]\s*/, '').replace(/[.;]+$/, '')
-    if (s) itens.push(s.charAt(0).toUpperCase() + s.slice(1) + '.')
-  }
-  return itens
+  for (const m of medidas) if (!URGENTE.test(m)) itens.push(m + '.')
+  return [...urgentes, ...itens]
 }
 
-export function textoRecomendacoes(orgaos: OrgaoEscolhido[], outrasMedidas: string): string {
-  return itensRecomendacao(orgaos, outrasMedidas).map((t, i) => `${i + 1}. ${t}`).join('\n')
+export function textoRecomendacoes(orgaos: OrgaoEscolhido[], outrasMedidas: string, iminente = false): string {
+  return itensRecomendacao(orgaos, outrasMedidas, iminente).map((t, i) => `${i + 1}. ${t}`).join('\n')
 }
 
-// Último parágrafo da Conclusão: para quem o relatório é encaminhado
-export function paragrafoEncaminhamento(orgaos: OrgaoEscolhido[]): string {
+// "Desocupação do imóvel" -> "a desocupação do imóvel"; "Isolamento da área" -> "o isolamento da área"
+function comArtigo(m: string): string {
+  const p = m.split(/\s+/)[0].toLowerCase()
+  const a = /(ção|são|dade|gem|ura|a)$/.test(p) ? 'a' : 'o'
+  return `${a} ${m.charAt(0).toLowerCase()}${m.slice(1)}`
+}
+
+// Último parágrafo da Conclusão: medidas recomendadas (as de proteção imediata primeiro) e para quem o relatório é encaminhado
+export function paragrafoEncaminhamento(orgaos: OrgaoEscolhido[], outrasMedidas = '', iminente = false): string {
   const destinos = orgaos.filter(o => nomeOrgao(o)).map(o => `${artigo(nomeOrgao(o))} ${nomeCurto(o)}`)
-  return destinos.length
-    ? `Dessa forma, recomenda-se o encaminhamento do presente relatório ${listaNatural(destinos)}, para conhecimento, avaliação e providências de ${destinos.length > 1 ? 'suas respectivas competências' : 'sua competência'}.`
+  const ms = medidasDigitadas(outrasMedidas)
+  const medidas = [...ms.filter(m => URGENTE.test(m)), ...ms.filter(m => !URGENTE.test(m))].map(comArtigo)
+  const inicio = `Dessa forma, ${iminente && ms.some(m => URGENTE.test(m)) ? 'diante do risco iminente, ' : ''}recomenda-se `
+  if (!destinos.length) return medidas.length
+    ? `${inicio}${listaNatural(medidas)}.`
     : 'Dessa forma, o presente relatório é emitido para fins de registro e adoção das providências cabíveis.'
+  const enc = `o encaminhamento do presente relatório ${listaNatural(destinos)}, para conhecimento, avaliação e providências de ${destinos.length > 1 ? 'suas respectivas competências' : 'sua competência'}.`
+  return inicio + listaNatural([...medidas, enc])
 }
 
-export function textoConclusao(d: DadosVistoria, orgaos: OrgaoEscolhido[]): string {
+export function textoConclusao(d: DadosVistoria, orgaos: OrgaoEscolhido[], outrasMedidas = ''): string {
   const oc = ocorrenciaNaFrase(d.ocorrencia)
-  const p1 = `A vistoria registrou a ocorrência de ${oc || '[ocorrência]'} no local situado em ${local(d) || '[endereço]'}, conforme descrito neste relatório.`
-  return `${p1}\n\n${paragrafoEncaminhamento(orgaos)}`
+  const p1 = `A vistoria registrou a ocorrência de ${oc || '[ocorrência]'} no local situado ${local(d) ? situadoEm(local(d)) : 'em [endereço]'}, conforme descrito neste relatório.`
+  return `${p1}\n\n${paragrafoEncaminhamento(orgaos, outrasMedidas, d.iminente)}`
 }
 
 // Órgãos marcados que a Conclusão não cita (pela sigla ou pelo nome curto)
