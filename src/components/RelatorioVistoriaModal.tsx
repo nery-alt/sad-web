@@ -7,8 +7,9 @@ import { VISTOS, recortarFoto, reduzirFoto } from '../lib/laudoAlvara'
 import { gerarRelatorioVistoria, nomeArquivoRelatorio } from '../lib/relatorioVistoria'
 import {
   ORGAOS, type OrgaoEscolhido, nomeOrgao, textoObjeto, textoRecomendacoes, textoConclusao,
-  numeroRelatorio, paragrafos, type DadosVistoria, paragrafoEncaminhamento, orgaosForaDaConclusao, fraseDoTipo,
+  numeroRelatorio, paragrafos, type DadosVistoria, paragrafoEncaminhamento, orgaosForaDaConclusao, fraseDoTipo, padronizarEndereco,
 } from '../lib/vistoriaTextos'
+import { corrigirAcentos } from '../lib/acentos'
 import type { Protocolo } from '../types'
 
 interface Foto { id: number; protocolo_id: number; ordem: number; url: string; legenda: string | null }
@@ -43,8 +44,10 @@ const MAX_FOTOS = 8
 const hojeISO = () => new Date().toLocaleDateString('sv-SE')
 const inp = 'w-full p-2 border border-gray-200 rounded text-sm outline-none focus:ring-2 focus:ring-primary-btn/20'
 const lbl = 'block text-xs font-bold text-text-secondary uppercase mb-1'
+// frase com ponto final (não mexe se já termina em pontuação)
+const comPonto = (t: string) => { const s = t.trim().replace(/[,;]+$/, ''); return !s || /[.!?:)\]]$/.test(s.replace(/\*+$/, '')) ? s : s + '.' }
 const ajeitarLegenda = (t: string) => {
-  const s = t.trim().replace(/\s+/g, ' ')
+  const s = corrigirAcentos(t.trim().replace(/\s+/g, ' '))
   if (!s) return s
   const c = s.charAt(0).toUpperCase() + s.slice(1)
   return /[.!?)]$/.test(c) ? c : c + '.'
@@ -101,8 +104,9 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
   const [ultimaVia, setUltimaVia] = useState<string | null>(null)
   const [origem, setOrigem] = useState<{ documento?: string; orgao?: string }>({})
   const [risco, setRisco] = useState('')
+  const [iminente, setIminente] = useState(false)
 
-  const dados = (): DadosVistoria => ({ ocorrencia, endereco, bairro, municipio, ...origem })
+  const dados = (): DadosVistoria => ({ ocorrencia, endereco, bairro, municipio, iminente, ...origem })
 
   useEffect(() => {
     let ativo = true
@@ -126,12 +130,13 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
         qtd(o?.desabrigados, 'desabrigado', 'desabrigados'), qtd(o?.desalojados, 'desalojado', 'desalojados'),
       ].filter(Boolean).join('; ')
       const orig = o?.origem_tipo === 'orgao' ? { documento: o.documento_origem || undefined, orgao: o.orgao_demandante || undefined } : {}
-      setOrigem(orig); setRisco(textoRisco(o))
+      setOrigem(orig); setRisco(textoRisco(o)); setIminente(!!o?.risco_iminente)
       const d: DadosVistoria = {
         ocorrencia: r?.ocorrencia || tipOc || p.assunto || '',
         endereco: r?.endereco || o?.endereco || ps?.endereco || '',
         bairro: r?.bairro || capitalizar(o?.bairro || ps?.bairro || ''),
         municipio: o?.municipio_uf || 'Tefé/AM',
+        iminente: !!o?.risco_iminente,
         ...orig,
       }
       // medidas marcadas no app + outras medidas digitadas -> "Outras medidas" (uma por linha)
@@ -151,9 +156,10 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
       setObjeto(r?.objeto || textoObjeto(d))
       setSituacao(r?.situacao || '')
       setOrgaos(org)
-      setOutrasMedidas(r?.outras_medidas || (o?.medidas?.length ? medidasApp : ''))
-      setRecomendacoes(r?.recomendacoes || textoRecomendacoes(org, r?.outras_medidas || (o?.medidas?.length ? medidasApp : '')))
-      setConclusao(r?.conclusao || textoConclusao(d, org))
+      const medidasIni = r?.outras_medidas || (o?.medidas?.length ? medidasApp : '')
+      setOutrasMedidas(medidasIni)
+      setRecomendacoes(r?.recomendacoes || textoRecomendacoes(org, medidasIni, d.iminente))
+      setConclusao(r?.conclusao || textoConclusao(d, org, medidasIni))
       setCarregando(false)
     })()
     return () => { ativo = false }
@@ -163,8 +169,8 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
   const marcado = (sigla: string) => orgaos.some(o => o.sigla === sigla)
   const mudarOrgaos = (novos: OrgaoEscolhido[]) => {
     // recomendações e conclusão acompanham, se ainda não foram editadas à mão
-    if (recomendacoes === textoRecomendacoes(orgaos, outrasMedidas)) setRecomendacoes(textoRecomendacoes(novos, outrasMedidas))
-    if (conclusao === textoConclusao(dados(), orgaos)) setConclusao(textoConclusao(dados(), novos))
+    if (recomendacoes === textoRecomendacoes(orgaos, outrasMedidas, iminente)) setRecomendacoes(textoRecomendacoes(novos, outrasMedidas, iminente))
+    if (conclusao === textoConclusao(dados(), orgaos, outrasMedidas)) setConclusao(textoConclusao(dados(), novos, outrasMedidas))
     setOrgaos(novos)
   }
   const alternar = (sigla: string) => mudarOrgaos(marcado(sigla) ? orgaos.filter(o => o.sigla !== sigla) : [...orgaos, { sigla }])
@@ -175,12 +181,13 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
   }
   const tirarOutro = (nome?: string) => mudarOrgaos(orgaos.filter(o => !(o.sigla === 'OUTRO' && o.nome === nome)))
   const mudarMedidas = (t: string) => {
-    if (recomendacoes === textoRecomendacoes(orgaos, outrasMedidas)) setRecomendacoes(textoRecomendacoes(orgaos, t))
+    if (recomendacoes === textoRecomendacoes(orgaos, outrasMedidas, iminente)) setRecomendacoes(textoRecomendacoes(orgaos, t, iminente))
+    if (conclusao === textoConclusao(dados(), orgaos, outrasMedidas)) setConclusao(textoConclusao(dados(), orgaos, t))
     setOutrasMedidas(t)
   }
   const refazer = () => {
     if (!window.confirm('Refazer Objeto, Recomendações e Conclusão a partir dos dados e órgãos marcados? O que você editou nesses campos será substituído.')) return
-    setObjeto(textoObjeto(dados())); setRecomendacoes(textoRecomendacoes(orgaos, outrasMedidas)); setConclusao(textoConclusao(dados(), orgaos))
+    setObjeto(textoObjeto(dados())); setRecomendacoes(textoRecomendacoes(orgaos, outrasMedidas, iminente)); setConclusao(textoConclusao(dados(), orgaos, outrasMedidas))
   }
 
   // ---------- IA ----------
@@ -329,7 +336,7 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
         'Cancelar = gerar assim mesmo.')) {
         const ps = paragrafos(conclusao)
         const ultimoEhEncaminhamento = ps.length > 1 && /encaminh/i.test(ps[ps.length - 1])
-        setConclusao([...(ultimoEhEncaminhamento ? ps.slice(0, -1) : ps), paragrafoEncaminhamento(orgaos)].join('\n\n'))
+        setConclusao([...(ultimoEhEncaminhamento ? ps.slice(0, -1) : ps), paragrafoEncaminhamento(orgaos, outrasMedidas, iminente)].join('\n\n'))
         return
       }
     }
@@ -347,13 +354,14 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
         ocorrencia: ocorrencia.trim(),
         identificacao: [
           ['CPF', pessoa?.cpf], ['RG', pessoa?.rg], ['Telefone', pessoa?.telefone],
-          ['Endereço', endereco], ['Bairro', bairro], ['Município/UF', municipio],
+          ['Endereço', padronizarEndereco(endereco)], ['Bairro', bairro], ['Município/UF', municipio],
           ['Coordenadas geográficas', coordenadas], ['Pessoas afetadas', afetadas],
         ],
-        objeto: paragrafos(objeto),
-        situacao: paragrafos(situacao),
-        recomendacoes: itensRecomendacao,
-        conclusao: paragrafos(conclusao),
+        // acento que faltou e ponto final em cada parágrafo/item
+        objeto: paragrafos(objeto).map(t => comPonto(corrigirAcentos(t))),
+        situacao: paragrafos(situacao).map(t => comPonto(corrigirAcentos(t))),
+        recomendacoes: itensRecomendacao.map(t => comPonto(corrigirAcentos(t))),
+        conclusao: paragrafos(conclusao).map(t => comPonto(corrigirAcentos(t))),
         assinantes: SERVIDORES.filter(s => assinantes.includes(s.id)),
         visto: VISTOS.find(v => v.id === vistoId)!,
         dataEmissao,
