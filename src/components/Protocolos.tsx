@@ -68,6 +68,26 @@ export const Protocolos: React.FC<ProtocolosProps> = ({
   formatDate, getPrazoStatus,
 }) => {
   const [searchProtocolo, setSearchProtocolo] = useState('')
+  // Envio entre setores (Vistoria <-> Assistência): de onde veio e para onde foi este protocolo
+  const [envios, setEnvios] = useState<Array<{ origem_tabela: string; origem_id: number; origem_numero: string | null; destino_tabela: string; destino_id: number; destino_numero: string | null }>>([])
+  const protocoloAbertoId = selectedProtocolo?.id
+  useEffect(() => {
+    if (!protocoloAbertoId) return
+    let ativo = true
+    supabase.from('envios_setor').select('origem_tabela, origem_id, origem_numero, destino_tabela, destino_id, destino_numero')
+      .then(({ data }) => { if (ativo) setEnvios(data || []) })
+    return () => { ativo = false }
+  }, [protocoloAbertoId])
+  const enviarParaAssistencia = async () => {
+    if (!selectedProtocolo?.id) return
+    if (!window.confirm(`Enviar o protocolo ${selectedProtocolo.numero} para a Assistência Social?\n\nVai criar lá uma ficha nova (com o número do contador da Assistência), já preenchida com os dados desta vistoria. A Assistência passa a editar a cópia dela; este protocolo não muda.`)) return
+    const { data, error } = await supabase.rpc('enviar_para_assistencia', { p_protocolo_id: selectedProtocolo.id })
+    if (error) { alert('Não foi possível enviar: ' + error.message); return }
+    const numero = (data as { numero?: string } | null)?.numero || ''
+    alert(`Enviado. Foi criada a ficha ${numero} no setor de Assistência Social.`)
+    const { data: novos } = await supabase.from('envios_setor').select('origem_tabela, origem_id, origem_numero, destino_tabela, destino_id, destino_numero')
+    setEnvios(novos || [])
+  }
   const [relatorioAberto, setRelatorioAberto] = useState(false)
   const [buscaPessoa, setBuscaPessoa] = useState('')
   const [mostrarListaPessoas, setMostrarListaPessoas] = useState(false)
@@ -286,6 +306,8 @@ export const Protocolos: React.FC<ProtocolosProps> = ({
     const encerrado = selectedProtocolo.status === 'concluido' || selectedProtocolo.status === 'arquivado'
     const prazoStatus = !encerrado ? getPrazoStatus(selectedProtocolo.prazo) : null
     const encPendentes = protocoloEncaminhamentos.filter(e => e.status === 'pendente').length
+    const enviado = envios.find(e => e.origem_tabela === 'protocolos' && e.origem_id === selectedProtocolo.id)
+    const recebido = envios.find(e => e.destino_tabela === 'protocolos' && e.destino_id === selectedProtocolo.id)
 
     return (
       <div className="p-4 h-full overflow-y-auto">
@@ -299,8 +321,11 @@ export const Protocolos: React.FC<ProtocolosProps> = ({
           <div>
             <h1 className="text-2xl font-bold">{selectedProtocolo.numero}</h1>
             <p className="text-text-secondary text-sm mt-1">{selectedProtocolo.assunto}</p>
+            {enviado && <p className="text-xs mt-1 text-sky-700 font-bold">Enviado à Assistência Social: ficha {enviado.destino_numero}</p>}
+            {recebido && <p className="text-xs mt-1 text-teal-700 font-bold">Recebido da Assistência Social: ficha {recebido.origem_numero}</p>}
           </div>
           <div className="flex gap-2">
+            {!enviado && !recebido && <button onClick={enviarParaAssistencia} className="flex items-center gap-1 px-3 py-1.5 border border-gray-300 text-text-secondary rounded-lg hover:bg-gray-50 text-sm" title="Enviar os dados desta vistoria para a Assistência Social (cria a ficha lá)"><Send size={15} /> Enviar à Assistência</button>}
             <button onClick={() => setRelatorioAberto(true)} className="flex items-center gap-1 px-3 py-1.5 bg-success text-white rounded-lg hover:opacity-90 text-sm" title="Gerar o Relatório Técnico de Vistoria em Word"><FileText size={15} /> Relatório</button>
             <button onClick={() => { setFormData({ ...selectedProtocolo }); setIsFormOpen(true) }} className="flex items-center gap-1 px-3 py-1.5 bg-primary-btn text-white rounded-lg hover:opacity-90 text-sm"><Edit2 size={15} /> Editar</button>
             <button onClick={() => onDeleteProtocolo(selectedProtocolo.id!)} className="flex items-center gap-1 px-3 py-1.5 bg-error-expired text-white rounded-lg hover:opacity-90 text-sm"><Trash2 size={16} /> Excluir</button>

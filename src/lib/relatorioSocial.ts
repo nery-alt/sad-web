@@ -6,6 +6,8 @@ import JSZip from 'jszip'
 import { quebrarTopo } from './relatorioVistoria'
 import { esc, trocarParagrafo, tabelaAssinaturas, type Visto, type FotoLaudo } from './laudoAlvara'
 import type { Servidor } from './requerimentoAlvara'
+import { blocoConsentimento } from './consentimento'
+import { montarAnexoDocumentos, type DocumentoRel } from './documentosFamilia'
 
 export { VISTOS } from './laudoAlvara'
 
@@ -23,6 +25,7 @@ export const SIGNATARIOS_SOCIAL: Servidor[] = [
 
 // ---------- Dados que o relatório lê da ficha (as telas passam os registros inteiros; só estes campos importam) ----------
 export interface AtendimentoSocial {
+  id?: number
   protocolo: string | null
   evento: string
   cobrade: string | null
@@ -65,6 +68,7 @@ export interface AtendimentoSocial {
   danos_materiais: string | null
   renda_familiar: number | null
   material_solicitado: string | null
+  relato?: string | null
 }
 export interface MembroSocial { nome: string; parentesco: string | null; nascimento: string | null; cpf: string | null; rg: string | null }
 export interface EntregaSocial { item: string; quantidade: number; data_entrega: string | null }
@@ -99,7 +103,7 @@ function partesLocal(a: AtendimentoSocial): string[] {
   return p
 }
 // "ao CRAS", "à SEMASC"
-const FEMININOS = /^(semasc|semsa|semiu|semmalp|apae|defensoria|policia|secretaria|prefeitura|procuradoria|delegacia|ouvidoria)\b/
+const FEMININOS = /^(semasc|semsa|semio|semiu|semmalp|apae|defensoria|policia|secretaria|prefeitura|procuradoria|delegacia|ouvidoria)\b/
 const artigo = (o: string) => FEMININOS.test(sem(o)) ? 'à' : 'ao'
 // "sim"/"não" digitados na ficha viram verdadeiro/falso; outro texto fica como veio
 const simNao = (v: string | null): boolean | string | null => {
@@ -112,7 +116,7 @@ const AUXILIO = /^aux[ií]lio/i
 // O que a equipe digita no campo (tudo em maiúsculas, sem acento, com erro de digitação) é arrumado só no relatório;
 // a ficha continua guardada do jeito que foi digitada.
 const sem0 = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-const SIGLAS = new Set(['CRAS', 'CREAS', 'CAPS', 'SEMASC', 'SEMSA', 'SEMIU', 'SEMDCEP', 'SEMMALP', 'INSS', 'APAE', 'IFAM', 'SEBRAE', 'PGM', 'CPF', 'RG', 'CNH', 'APP', 'NASF', 'SUS', 'UBS', 'UPA', 'BPC', 'LOAS', 'AM', 'BR', 'TV', 'DVD', 'GLP', 'ONG'])
+const SIGLAS = new Set(['CRAS', 'CREAS', 'CAPS', 'SEMASC', 'SEMSA', 'SEMIO', 'SEMDCEP', 'SEMMALP', 'INSS', 'APAE', 'IFAM', 'SEBRAE', 'PGM', 'CPF', 'RG', 'CNH', 'APP', 'NASF', 'SUS', 'UBS', 'UPA', 'BPC', 'LOAS', 'AM', 'BR', 'TV', 'DVD', 'GLP', 'ONG'])
 const PARTICULAS = new Set(['de', 'do', 'da', 'dos', 'das', 'e', 'em', 'na', 'no', 'nas', 'nos'])
 // erros de digitação conhecidos (chave sem acento e em minúsculas)
 const ERROS: Record<string, string> = {
@@ -142,6 +146,7 @@ function ajeitarPalavras(s: string, nomes: Set<string>, titulo: boolean): string
     if (/\d/.test(w)) return w
     if (w.length === 1) return gritando && !titulo && 'AOE'.includes(w) ? w.toLowerCase() : w
     const k = sem0(w).replace('’', "'")
+    if (k === 'semiu') return 'SEMIO'                                              // a sigla da Secretaria de Obras é SEMIO
     if (SIGLAS.has(k.toUpperCase())) return k.toUpperCase()
     if (emMaiusculas(w) && /^[IVXLC]+$/.test(w)) return w                       // algarismo romano (CRAS I)
     let base = w
@@ -187,6 +192,14 @@ function jaDito(todo: string, item: string): boolean {
   const t = sem(todo), i = sem(item)
   return !!i && t.includes(i.slice(0, Math.max(5, i.length - 2)))
 }
+// (97) 98416-5195 — só mexe quando o número tem 10 ou 11 dígitos; do contrário fica como foi digitado
+export function formatarTelefone(t: string | null | undefined): string {
+  const bruto = (t || '').trim()
+  const d = bruto.replace(/\D/g, '')
+  if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`
+  if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`
+  return bruto
+}
 const comPonto = (s: string) => { const t = s.trim().replace(/[,;]+$/, ''); return !t ? '' : /[.!?:]$/.test(t) ? t : t + '.' }
 
 const TIPIF: Record<string, string> = { deslizamento: 'deslizamento', tempestade: 'tempestade', incendio: 'incêndio', alagamento: 'alagamento' }
@@ -215,7 +228,8 @@ export function montarRascunho(a: AtendimentoSocial, membros: MembroSocial[], en
   if (a.ponto_referencia && !contem(local, a.ponto_referencia)) casa.push(`Ponto de referência: ${comPonto(ajeitarEndereco(a.ponto_referencia.trim()))}`)
   // o que a equipe anotou nas observações da ficha (estado da casa etc.) é o que foi observado no local
   const observado = aj((a.observacoes || '').trim()).split('\n').map(comPonto).join('\n')
-  const s1 = [intro, ...casa, observado || faltou('descrever o que foi observado no local durante a visita')]
+  const visita = a.data_visita ? `A visita domiciliar foi realizada no dia ${dataExtenso(a.data_visita)}, pela equipe técnica de Assistência Social, para levantamento da situação da família.` : ''
+  const s1 = [intro, ...(visita ? [visita] : []), ...casa, observado || faltou('descrever o que foi observado no local durante a visita')]
 
   // 2. Descrição da situação
   const s2: string[] = []
@@ -227,7 +241,9 @@ export function montarRascunho(a: AtendimentoSocial, membros: MembroSocial[], en
   if (abr.length) s2.push(`A família encontra-se ${lista(abr)}.`)
   const perdas = ajeitarLista(a.danos_materiais || '', nomesFicha)
   if (perdas.length) s2.push('Descrição das perdas materiais:', ...perdas.map(x => `• ${x}`))
-  s2.push(faltou('relato dos moradores e observações da equipe sobre como o fato ocorreu'))
+  const relato = aj((a.relato || '').trim()).split('\n').map(comPonto).join('\n')
+  const relatoLinhas = relato ? relato.split('\n') : []
+  s2.push(relatoLinhas.length === 1 ? `Segundo relato do(a) responsável familiar: ${minuscula(relato)}` : relato ? `Segundo relato do(a) responsável familiar:\n${relato}` : faltou('relato dos moradores e observações da equipe sobre como o fato ocorreu'))
 
   // 3. Condições socioeconômicas
   const s3: string[] = []
@@ -282,12 +298,13 @@ export function montarRascunho(a: AtendimentoSocial, membros: MembroSocial[], en
   const feitas = entregas.filter(e => e.data_entrega), pendentes = entregas.filter(e => !e.data_entrega)
   if (feitas.length) s5.push(`Já foram realizadas as seguintes entregas: ${feitas.map(e => `${aj(e.item)} (${e.quantidade}) em ${dataCurta(e.data_entrega)}`).join('; ')}.`)
   if (pendentes.length) s5.push(`Aguardam entrega: ${pendentes.map(e => `${aj(e.item)} (${e.quantidade})`).join('; ')}.`)
-  const orgaos = [...new Set(encs.map(e => e.orgao.trim()).filter(Boolean))]
+  const orgaoOk = (o: string) => o.trim().replace(/\bsemiu\b/gi, 'SEMIO')   // a sigla da Secretaria de Obras é SEMIO
+  const orgaos = [...new Set(encs.map(e => orgaoOk(e.orgao)).filter(Boolean))]
   for (const e of encs.filter(x => (x.obs || '').trim())) {
-    const o = e.orgao.trim(), ob = aj((e.obs || '').trim()).replace(/\.$/, '')
+    const o = orgaoOk(e.orgao), ob = aj((e.obs || '').trim()).replace(/\.$/, '')
     s5.push(sem(ob).startsWith(sem(o)) ? `Encaminhamento ${artigo(o)} ${ob}.` : `Encaminhamento ${artigo(o)} ${o}: ${ob}.`)
   }
-  s5.push(`Este relatório é encaminhado, em caráter de urgência, ${orgaos.length ? lista(orgaos.map(o => `${artigo(o)} ${o}`)) : faltou('informar os órgãos: CRAS, SEMASC, SEMIU…')}, para ciência e adoção das providências cabíveis, em conformidade com a Lei nº 12.608/2012 e demais normativas aplicáveis à proteção e defesa dos cidadãos atingidos por desastres.`)
+  s5.push(`Este relatório é encaminhado, em caráter de urgência, ${orgaos.length ? lista(orgaos.map(o => `${artigo(o)} ${o}`)) : faltou('informar os órgãos: CRAS, SEMASC, SEMIO…')}, para ciência e adoção das providências cabíveis, em conformidade com a Lei nº 12.608/2012 e demais normativas aplicáveis à proteção e defesa dos cidadãos atingidos por desastres.`)
 
   return [
     { titulo: 'Identificação da Ocorrência', texto: s1.join('\n') },
@@ -333,7 +350,7 @@ export function montarIdentificacao(a: AtendimentoSocial, membros: MembroSocial[
     L.push('', `• **${(m.parentesco || 'Familiar').trim()}: ${m.nome.trim().toUpperCase()}**`)
     pessoa(m.rg, m.cpf, m.nascimento)
   }
-  if (a.resp_telefone) L.push('', `**CONTATO:** ${a.resp_telefone}`)
+  if (a.resp_telefone) L.push('', `**CONTATO:** ${formatarTelefone(a.resp_telefone)}`)
   return L
 }
 
@@ -426,6 +443,10 @@ export interface DadosRelatorioSocial {
   visto: Visto
   dataEmissao: string       // AAAA-MM-DD
   fotos: FotoLaudo[]        // 0 a 8
+  documentos?: DocumentoRel[]   // documentos da família, no tamanho real, em anexo
+  responsavelDoc?: string       // CPF/RG do responsável (sai no termo de consentimento)
+  dataVisita?: string | null    // AAAA-MM-DD: data do termo de consentimento
+  consentimento?: boolean       // padrão: sim (o termo sai automaticamente na primeira página)
 }
 
 // Transforma o texto do modelo de vistoria no modelo do Relatório Social:
@@ -471,7 +492,17 @@ export async function gerarRelatorioSocial(d: DadosRelatorioSocial): Promise<Blo
     const iH = xml.indexOf('<w:t>{{H}}</w:t>'), iB = xml.indexOf('<w:t>{{B}}</w:t>')
     const aH = inicioP(xml, iH), bH = fimP(xml, iH), bB = fimP(xml, iB)
     const protoH = xml.slice(aH, bH)
-    const blocos = [paragrafo('**RELATÓRIO SOCIAL**', 'titulo')]
+    const blocos: string[] = []
+    if (d.consentimento !== false) {
+      const ass = d.assinantes.find(s => s.id === 'barbara') ?? d.assinantes[d.assinantes.length - 1]
+      const resp = [{ nome: d.solicitante.toUpperCase(), l1: 'Responsável familiar', l2: d.responsavelDoc ? `CPF/RG: ${d.responsavelDoc}` : undefined }]
+      const hoje = d.dataEmissao.slice(0, 4)
+      blocos.push(blocoConsentimento({
+        dataLinha: d.dataVisita ? `Tefé/AM, ${dataExtenso(d.dataVisita)}.` : `Tefé/AM, ____ de _______________ de ${hoje}.`,
+        assinaturas: ass ? [...resp, { nome: ass.nome.toUpperCase(), l1: ass.cargoAssinatura1, l2: ass.cargoAssinatura2 }] : resp,
+      }))
+    }
+    blocos.push(paragrafo('**RELATÓRIO SOCIAL**', 'titulo'))
     d.secoes.forEach((s, i) => {
       blocos.push(protoH.replace('{{H}}', () => esc(`${i + 1}. ${s.titulo.toUpperCase()}`)))
       blocos.push(...paragrafosDe(s.texto))
@@ -510,6 +541,18 @@ export async function gerarRelatorioSocial(d: DadosRelatorioSocial): Promise<Blo
     }
     xml = xml.slice(0, pa) + paginas.join('') + xml.slice(pc)
     xml = trocarParagrafo(xml, '{{ANEXO_FIM}}', [''])
+  }
+
+  // ---------- Anexo de documentos da família (tamanho real) ----------
+  if (d.documentos && d.documentos.length > 0) {
+    const { xml: anexo, midias } = montarAnexoDocumentos(d.documentos)
+    const fim = xml.lastIndexOf('<w:sectPr')
+    if (fim < 0) throw new Error('Modelo de relatório mudou: fim do documento não encontrado.')
+    xml = xml.slice(0, fim) + anexo + xml.slice(fim)
+    const rels = await zip.file('word/_rels/document.xml.rels')!.async('string')
+    zip.file('word/_rels/document.xml.rels', rels.replace('</Relationships>',
+      midias.map(m => `<Relationship Id="${m.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${m.arquivo}"/>`).join('') + '</Relationships>'))
+    midias.forEach(m => zip.file(`word/${m.arquivo}`, m.bytes))
   }
 
   if (xml.includes('{{')) throw new Error('Ficou campo sem preencher no relatório.')

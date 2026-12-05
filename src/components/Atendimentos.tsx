@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
-import { HeartHandshake, Plus, Search, Printer, Pencil, Trash2, X, Save, FileText, FileSignature, ClipboardList } from 'lucide-react'
+import { HeartHandshake, Plus, Search, Printer, Pencil, Trash2, X, Save, FileText, FileSignature, ClipboardList, Send } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { norm } from '../lib/texto'
 import { COBRADES, nomeCobrade } from '../lib/cobrade'
 import { RelatorioSocialModal } from './RelatorioSocialModal'
 import { TermoDoacaoModal } from './TermoDoacaoModal'
 import { RelacaoItensModal } from './RelacaoItensModal'
+import { DocumentosFamilia } from './DocumentosFamilia'
 
 type Situacao = 'em_atendimento' | 'acompanhamento' | 'encerrado'
 
@@ -59,7 +60,20 @@ interface Atendimento {
   resp_genero: string | null
   material_solicitado: string | null
   consentimento_imagem: boolean | null
+  relato: string | null
   criado_em: string
+}
+
+// Envio entre setores (Vistoria <-> Assistência): de onde veio e para onde foi
+interface Envio {
+  id: number
+  origem_tabela: 'protocolos' | 'atendimentos'
+  origem_id: number
+  origem_numero: string | null
+  destino_tabela: 'protocolos' | 'atendimentos'
+  destino_id: number
+  destino_numero: string | null
+  enviado_em: string
 }
 
 interface Membro {
@@ -217,6 +231,7 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
   const [entregas, setEntregas] = useState<Entrega[]>([])
   const [encs, setEncs] = useState<Encaminhamento[]>([])
   const [grupos, setGrupos] = useState<Grupo[]>([])
+  const [envios, setEnvios] = useState<Envio[]>([])
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
 
@@ -237,15 +252,16 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
 
   const carregar = useCallback(async () => {
     setLoading(true)
-    const [a, m, e, n, g] = await Promise.all([
+    const [a, m, e, n, g, v] = await Promise.all([
       lerTudo<Atendimento>('atendimentos', 'criado_em', false),
       lerTudo<Membro>('atendimento_membros', 'id', true),
       lerTudo<Entrega>('atendimento_entregas', 'id', true),
       lerTudo<Encaminhamento>('atendimento_encaminhamentos', 'id', true),
       lerTudo<Grupo>('atendimento_grupos', 'id', true),
+      lerTudo<Envio>('envios_setor', 'id', true),
     ])
-    setErro(a.erro || m.erro || e.erro || n.erro || g.erro)
-    setLista(a.dados); setMembros(m.dados); setEntregas(e.dados); setEncs(n.dados); setGrupos(g.dados)
+    setErro(a.erro || m.erro || e.erro || n.erro || g.erro || v.erro)
+    setLista(a.dados); setMembros(m.dados); setEntregas(e.dados); setEncs(n.dados); setGrupos(g.dados); setEnvios(v.dados)
     setLoading(false)
   }, [])
 
@@ -261,6 +277,11 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
     for (const x of membros) mp.set(x.atendimento_id!, (mp.get(x.atendimento_id!) || 0) + 1)
     return mp
   }, [membros])
+
+  const enviosDe = useCallback((id: number) => ({
+    enviado: envios.find(e => e.origem_tabela === 'atendimentos' && e.origem_id === id),
+    recebido: envios.find(e => e.destino_tabela === 'atendimentos' && e.destino_id === id),
+  }), [envios])
 
   // Contagens da tela
   const resumo = useMemo(() => {
@@ -397,6 +418,7 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
         resp_estado_civil: vazioNull(ficha.resp_estado_civil), resp_genero: vazioNull(ficha.resp_genero),
         material_solicitado: vazioNull(ficha.material_solicitado),
         consentimento_imagem: ficha.consentimento_imagem ?? null,
+        relato: vazioNull(ficha.relato),
         atualizado_em: new Date().toISOString(),
       }
       let id = ficha.id
@@ -447,6 +469,16 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
     if (!window.confirm(`Apagar o atendimento de ${a.resp_nome}? Ele sai da lista; o Administrador Geral pode restaurar.`)) return
     const { error } = await supabase.from('atendimentos').delete().eq('id', a.id)
     if (error) { alert('Não foi possível apagar: ' + error.message); return }
+    await carregar()
+  }
+
+  // Envia a ficha para o setor de Vistoria: cria lá um protocolo novo, já preenchido (a Vistoria edita a cópia dela)
+  const enviarParaVistoria = async (a: Atendimento) => {
+    if (somenteLeitura) return
+    if (!window.confirm(`Enviar a ficha de ${a.resp_nome} para o setor de Vistoria?\n\nVai criar lá um protocolo novo (com o número do contador da Vistoria), já preenchido com os dados desta ficha. A Vistoria passa a editar a cópia dela; esta ficha não muda.`)) return
+    const { data, error } = await supabase.rpc('enviar_para_vistoria', { p_atendimento_id: a.id })
+    if (error) { alert('Não foi possível enviar: ' + error.message); return }
+    alert(`Enviado. Foi criado o protocolo ${(data as { numero?: string } | null)?.numero || ''} no setor de Vistoria.`)
     await carregar()
   }
 
@@ -570,6 +602,8 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
                   {a.tem_gestante_lactante && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-pink-100 text-pink-700">GESTANTE/LACTANTE</span>}
                   {a.tem_pcd && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-700">PCD</span>}
                   {a.vulnerabilidade === 'alta' && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-error-expired/10 text-error-expired">VULNERABILIDADE ALTA</span>}
+                  {enviosDe(a.id).recebido && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-teal-100 text-teal-700">RECEBIDA DA VISTORIA {enviosDe(a.id).recebido!.origem_numero || ''}</span>}
+                  {enviosDe(a.id).enviado && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-100 text-sky-700">ENVIADA À VISTORIA {enviosDe(a.id).enviado!.destino_numero || ''}</span>}
                 </div>
                 <div className="text-xs text-text-secondary mt-1">
                   {a.protocolo || 'sem processo'} · {a.evento || 'sem evento'}{a.cobrade ? ` (COBRADE ${a.cobrade}${nomeCobrade(a.cobrade) ? ' ' + nomeCobrade(a.cobrade) : ''})` : ''} · visita: {dataBR(a.data_visita)} · {membrosDe.get(a.id) || 0} no núcleo familiar
@@ -585,6 +619,7 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
                 </div>
               </div>
               <div className="flex gap-1 shrink-0" onClick={e => e.stopPropagation()}>
+                {!somenteLeitura && !enviosDe(a.id).enviado && !enviosDe(a.id).recebido && <button onClick={() => enviarParaVistoria(a)} title="Enviar para o setor de Vistoria" className="p-2 text-text-secondary hover:text-primary-btn"><Send size={16} /></button>}
                 <button onClick={() => setTermoDe(a)} title="Termo de Doação (Word)" className="p-2 text-text-secondary hover:text-primary-btn"><FileSignature size={16} /></button>
                 <button onClick={() => setRelatorioDe(a)} title="Relatório Social (Word)" className="p-2 text-text-secondary hover:text-primary-btn"><FileText size={16} /></button>
                 <button onClick={() => abrirEditar(a)} title={somenteLeitura ? 'Ver ficha' : 'Editar'} className="p-2 text-text-secondary hover:text-primary-btn"><Pencil size={16} /></button>
@@ -685,6 +720,9 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
                 </div>
                 <div className="mt-3"><Rotulo>Danos materiais</Rotulo>
                   <textarea rows={4} className={classeInput + ' resize-none'} value={ficha.danos_materiais || ''} onChange={e => set('danos_materiais', e.target.value)} /></div>
+                <div className="mt-3"><Rotulo>Relato da família (como o fato ocorreu)</Rotulo>
+                  <textarea rows={4} className={classeInput + ' resize-none'} placeholder="O que o responsável contou: o que aconteceu, a que horas, o que a família perdeu e como está agora. Vai para a seção &quot;Descrição da Situação&quot; do Relatório Social."
+                    value={ficha.relato || ''} onChange={e => set('relato', e.target.value)} /></div>
               </Secao>
 
               <Secao titulo={`Núcleo familiar (${fMembros.length})`} acao={!somenteLeitura && (
@@ -751,6 +789,14 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
                 <Escolha valor={ficha.consentimento_imagem === true ? 's' : ficha.consentimento_imagem === false ? 'n' : null}
                   opcoes={[['s', 'Assinado'], ['n', 'Não assinado']]} onChange={v => set('consentimento_imagem', v === 's' ? true : v === 'n' ? false : null)} />
               </Secao>
+
+              {ficha.id ? (
+                <DocumentosFamilia atendimentoId={ficha.id} somenteLeitura={somenteLeitura} />
+              ) : (
+                <Secao titulo="Documentos da família (RG, CPF, comprovante, cartão do banco...)">
+                  <p className="text-sm text-text-secondary italic">Salve a ficha primeiro; depois abra de novo para anexar os documentos.</p>
+                </Secao>
+              )}
 
               <Secao titulo="Complemento da visita">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
