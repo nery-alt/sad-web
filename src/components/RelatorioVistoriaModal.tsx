@@ -29,6 +29,7 @@ interface Ocorrencia {
   nivel_risco?: string | null; risco_iminente?: boolean | null; relatado?: string | null
   origem_tipo?: string | null; orgao_demandante?: string | null; documento_origem?: string | null; escopo_pedido?: string | null
   medidas?: string[] | null; desabrigados?: number | null; desalojados?: number | null; situacao_imovel?: string | null
+  data_vistoria?: string | null
 }
 
 // Risco informado no app, do jeito que a IA e a tela mostram
@@ -53,6 +54,8 @@ const ajeitarLegenda = (t: string) => {
   return /[.!?)]$/.test(c) ? c : c + '.'
 }
 const doisDig = (n: number) => String(n).padStart(2, '0')
+// "2026-12-03" -> "03/12/2026"
+const dataBR = (iso: string) => iso ? iso.slice(0, 10).split('-').reverse().join('/') : ''
 // "são joão" -> "São João" (só quando veio tudo minúsculo do cadastro)
 const capitalizar = (s: string) => s && s === s.toLowerCase()
   ? s.replace(/(^|\s)(\p{L})/gu, (_m, a: string, b: string) => a + b.toUpperCase()).replace(/\s(De|Da|Do|Das|Dos|E)\s/g, m => m.toLowerCase())
@@ -80,6 +83,7 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
   const [bairro, setBairro] = useState('')
   const [municipio, setMunicipio] = useState('Tefé/AM')
   const [coordenadas, setCoordenadas] = useState('')
+  const [dataVistoria, setDataVistoria] = useState('')
   // textos
   const [anotacoes, setAnotacoes] = useState('')
   const [objeto, setObjeto] = useState('')
@@ -130,7 +134,7 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
         qtd(o?.desabrigados, 'desabrigado', 'desabrigados'), qtd(o?.desalojados, 'desalojado', 'desalojados'),
       ].filter(Boolean).join('; ')
       const orig = o?.origem_tipo === 'orgao' ? { documento: o.documento_origem || undefined, orgao: o.orgao_demandante || undefined } : {}
-      setOrigem(orig); setRisco(textoRisco(o)); setIminente(!!o?.risco_iminente)
+      setOrigem(orig); setRisco(textoRisco(o)); setIminente(!!o?.risco_iminente); setDataVistoria(o?.data_vistoria || '')
       const d: DadosVistoria = {
         ocorrencia: r?.ocorrencia || tipOc || p.assunto || '',
         endereco: r?.endereco || o?.endereco || ps?.endereco || '',
@@ -199,7 +203,7 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
     conclusao: { tipo: 'vistoria_conclusao', valor: conclusao, set: setConclusao },
   }
   const contexto = () => [
-    `Ocorrência: ${ocorrencia}`, `Local: ${[endereco, bairro && `bairro ${bairro}`, municipio].filter(Boolean).join(', ')}`,
+    `Ocorrência: ${ocorrencia}`, dataVistoria && `Data da vistoria: ${dataBR(dataVistoria)}`, `Local: ${[endereco, bairro && `bairro ${bairro}`, municipio].filter(Boolean).join(', ')}`,
     origem.documento && `Vistoria em atendimento a: ${origem.documento}${origem.orgao ? ` (${origem.orgao})` : ''}`,
     risco && `${risco}. O texto deve deixar esse grau de risco claro, sem amenizar.`,
     afetadas && `Pessoas afetadas: ${afetadas}`, anotacoes && `Anotações: ${anotacoes}`,
@@ -354,6 +358,7 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
         ocorrencia: ocorrencia.trim(),
         identificacao: [
           ['CPF', pessoa?.cpf], ['RG', pessoa?.rg], ['Telefone', pessoa?.telefone],
+          ['Data da vistoria', dataBR(dataVistoria)],
           ['Endereço', padronizarEndereco(endereco)], ['Bairro', bairro], ['Município/UF', municipio],
           ['Coordenadas geográficas', coordenadas], ['Pessoas afetadas', afetadas],
         ],
@@ -461,6 +466,8 @@ export const RelatorioVistoriaModal: React.FC<{ protocolo: Protocolo; onClose: (
               <select className={inp} value={vistoId} onChange={e => setVistoId(e.target.value)}>
                 {VISTOS.map(v => <option key={v.id} value={v.id}>{v.id === 'edivilson' ? 'Edivilson (Secretário)' : 'Welliton (Adjunto)'}</option>)}
               </select></div>
+            <div><label className={lbl}>Data da vistoria</label>
+              <input type="date" className={inp} value={dataVistoria} onChange={e => setDataVistoria(e.target.value)} /></div>
             <div><label className={lbl}>Data de emissão</label>
               <input type="date" className={inp} value={dataEmissao} onChange={e => setDataEmissao(e.target.value)} /></div>
             <div><label className={lbl}>Assinam</label>
