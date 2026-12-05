@@ -4,6 +4,7 @@
 import JSZip from 'jszip'
 import { esc } from './laudoAlvara'
 import { COBRADES } from './cobrade'
+import { TITULO_CONSENTIMENTO, TEXTO_CONSENTIMENTO, FECHO_CONSENTIMENTO } from './consentimento'
 import { dataExtenso, ajeitarTexto, ajeitarEndereco, SIGNATARIOS_SOCIAL, type AtendimentoSocial } from './relatorioSocial'
 
 export interface Autoridade { id: string; nome: string; cargo: string; decreto: string }
@@ -107,9 +108,9 @@ function umTermo(d: DadosTermo, indice: number): string {
     par(run('Descrição dos materiais:', { b: true }), { jc: 'left', depois: 60, manter: true }),
     tabelaItens(d.itens),
     par('', { depois: 60 }),
-    par(run('Termo de Consentimento para Registro Fotográfico', { b: true, sz: 21 }), { jc: 'center', depois: 60, manter: true }),
-    par(run('Declaro para os devidos fins que: Autorizo a equipe técnica de Assistência Social da SECRETARIA MUNICIPAL DE DEFESA CIVIL E PATRIMONIAL-SEMDCEP situada na Rua: Monteiro de Souza, Nº: 278 – Centro | Tefé – Amazonas – Brasil, o direito de utilizar registrar fotograficamente a minha imagem e da minha residência para fins de confecção de documentos e relatórios internos e externos. Declaro estar ciente de que a referida imagem será utilizada exclusivamente para os fins mencionados acima e não será divulgada ou utilizada para outros propósitos sem a minha autorização prévia e por escrito.', { sz: 19 }), { depois: 100 }),
-    par(run('Por ser esta a expressão da verdade, afirmo o presente.', { sz: 21 }), { jc: 'left', depois: 60, manter: true }),
+    par(run(TITULO_CONSENTIMENTO, { b: true, sz: 21 }), { jc: 'center', depois: 60, manter: true }),
+    par(run(TEXTO_CONSENTIMENTO, { sz: 19 }), { depois: 100 }),
+    par(run(FECHO_CONSENTIMENTO, { sz: 21 }), { jc: 'left', depois: 60, manter: true }),
     par(run(dataLinha, { sz: 21 }), { jc: 'right', depois: 200, manter: true }),
     tabelaAssinaturas([linha1, linha2]),
   ].join('')
