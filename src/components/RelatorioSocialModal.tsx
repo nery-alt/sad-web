@@ -1,6 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { X, FileDown, ImagePlus, Trash2 } from 'lucide-react'
+import { supabase } from '../lib/supabase'
 import { recortarFoto, reduzirFoto } from '../lib/laudoAlvara'
+import { prepararDocumento, legendaDoc, type DocumentoFamilia, type DocumentoRel } from '../lib/documentosFamilia'
+import { BUCKET_DOCS } from './DocumentosFamilia'
 import {
   VISTOS, SIGNATARIOS_SOCIAL, ASPECTO_FOTO_SOCIAL, ajeitarTexto, montarRascunho, montarIdentificacao, gerarRelatorioSocial, nomeArquivoRelatorioSocial,
   type AtendimentoSocial, type MembroSocial, type EntregaSocial, type EncaminhamentoSocial, type GrupoSocial, type SecaoSocial,
@@ -39,6 +42,22 @@ export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros,
   const [fotos, setFotos] = useState<FotoLocal[]>([])
   const [gerando, setGerando] = useState(false)
   const arquivoRef = useRef<HTMLInputElement>(null)
+  // documentos da família anexados à ficha (privados): o que estiver marcado sai no tamanho real, em anexo
+  const [docs, setDocs] = useState<DocumentoFamilia[]>([])
+  const [docsMarcados, setDocsMarcados] = useState<Set<number>>(new Set())
+  const [docsErro, setDocsErro] = useState<string | null>(null)
+  useEffect(() => {
+    if (!a.id) return
+    let ativo = true
+    ;(async () => {
+      const { data, error } = await supabase.from('atendimento_documentos').select('*').eq('atendimento_id', a.id!).order('ordem').order('id')
+      if (!ativo) return
+      if (error) { setDocsErro(error.message); return }
+      const lista = (data || []) as DocumentoFamilia[]
+      setDocs(lista); setDocsMarcados(new Set(lista.filter(d => d.incluir_relatorio).map(d => d.id)))
+    })()
+    return () => { ativo = false }
+  }, [a.id])
 
   const pendentes = useMemo(() => secoes.reduce((n, s) => n + (s.texto.match(/\[\[/g) || []).length, 0), [secoes])
 
@@ -74,6 +93,12 @@ export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros,
       const [hh, mm] = hora.split(':')
       const fotosRel = []
       for (const f of fotos) fotosRel.push({ bytes: await recortarFoto(f.arquivo, ASPECTO_FOTO_SOCIAL, 1600), legenda: ajeitarLegenda(f.legenda) })
+      const documentos: DocumentoRel[] = []
+      for (const d of docs.filter(x => docsMarcados.has(x.id))) {
+        const baixado = await supabase.storage.from(BUCKET_DOCS).download(d.caminho)
+        if (baixado.error || !baixado.data) throw new Error(`não consegui abrir o documento "${legendaDoc(d)}"`)
+        documentos.push(await prepararDocumento(baixado.data, d))
+      }
       const doc = await gerarRelatorioSocial({
         numero: numero.trim() || '____/' + dataEmissao.slice(0, 4),
         solicitante: a.resp_nome.trim().toUpperCase(),
@@ -85,6 +110,9 @@ export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros,
         visto: VISTOS.find(v => v.id === vistoId)!,
         dataEmissao,
         fotos: fotosRel,
+        documentos,
+        responsavelDoc: [a.resp_cpf, a.resp_rg].map(x => (x || '').trim()).filter(Boolean).join(' / '),
+        dataVisita: a.data_visita,
       })
       const url = URL.createObjectURL(doc)
       const link = document.createElement('a')
@@ -164,6 +192,22 @@ export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros,
               ))}
             </div>
             <p className="text-[11px] text-text-secondary mt-1">As fotos ficam só neste computador, dentro do Word: não são enviadas para o servidor do sistema.</p>
+          </div>
+
+          <div>
+            <label className={lbl}>Documentos da família (anexo no tamanho real)</label>
+            {docsErro && <p className="text-sm text-error-expired">Não foi possível carregar os documentos: {docsErro}</p>}
+            {docs.length === 0 && !docsErro && <p className="text-sm text-text-secondary italic">Nenhum documento anexado à ficha. Para incluir RG, CPF, comprovante ou cartão do banco, abra a ficha e anexe em "Documentos da família".</p>}
+            <div className="space-y-1">
+              {docs.map(d => (
+                <label key={d.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input type="checkbox" checked={docsMarcados.has(d.id)}
+                    onChange={() => setDocsMarcados(s => { const n = new Set(s); if (n.has(d.id)) n.delete(d.id); else n.add(d.id); return n })} />
+                  {legendaDoc(d)} <span className="text-[11px] text-text-secondary">({d.largura_mm} mm{d.tipo === 'comprovante' ? ', página própria' : ''})</span>
+                </label>
+              ))}
+            </div>
+            {docs.length > 0 && <p className="text-[11px] text-text-secondary mt-1">Os marcados saem numa página de anexo, cada um no tamanho do documento ({docs.some(d => d.tipo === 'comprovante') ? 'o comprovante em página própria' : 'cartões dois por linha'}).</p>}
           </div>
         </div>
 
