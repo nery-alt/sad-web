@@ -4,6 +4,7 @@ import { Login } from './components/Login'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { Dashboard } from './components/Dashboard'
+import { PainelAssistencia } from './components/PainelAssistencia'
 import { Pessoas } from './components/Pessoas'
 import { Protocolos } from './components/Protocolos'
 import { DocumentosRecebidos } from './components/DocumentosRecebidos'
@@ -119,11 +120,8 @@ const App: React.FC = () => {
       })
   }, [session])
 
-  // Quem trabalha só na Assistência Social entra direto em Atendimentos.
+  // Quem trabalha só na Assistência Social vê o painel próprio da Assistência e o menu reduzido.
   const SO_ASSISTENCIA = (setoresUsuario || []).length > 0 && (setoresUsuario || []).every(s => s === 'Assistência Social') && !isAdmin && !verTudo && !isReadOnly
-  useEffect(() => {
-    if (SO_ASSISTENCIA) setActiveTab(t => (t === 'Dashboard' ? 'Atendimentos' : t))
-  }, [SO_ASSISTENCIA])
 
   // Menu por setor: Administrador Geral e leitura veem tudo; a Assistência vê só o que usa;
   // os demais não veem Atendimentos (a não ser que também trabalhem na Assistência).
@@ -191,6 +189,8 @@ const App: React.FC = () => {
     })))
   }, [])
 
+  // A Assistência tem os dados dela (chaves "as:...") e não vê os da Vistoria.
+  const prefixoConfig = SO_ASSISTENCIA ? 'as:' : ''
   const fetchConfig = useCallback(async () => {
     const { data } = await supabase.from('configuracoes').select('*')
     if (data) {
@@ -198,11 +198,13 @@ const App: React.FC = () => {
         nomeUsuario: '', nomeSetor: '', cargo: '', logomarca: '', assinaturaPadrao: '', cidade: '', uf: ''
       }
       data.forEach((item: { chave: string; valor: string }) => {
-        if (item.chave in newConfig) newConfig[item.chave as keyof Config] = item.valor
+        if (!item.chave.startsWith(prefixoConfig)) return
+        const chave = item.chave.slice(prefixoConfig.length)
+        if (chave in newConfig) newConfig[chave as keyof Config] = item.valor
       })
       setConfig(newConfig)
     }
-  }, [])
+  }, [prefixoConfig])
 
   const setupRealtime = useCallback(() => {
     if (channelRef.current) {
@@ -237,7 +239,6 @@ const App: React.FC = () => {
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     fetchData()
-    fetchConfig()
     setupRealtime()
     const healthCheck = setInterval(() => { if (navigator.onLine) fetchData() }, 30000)
     return () => {
@@ -247,7 +248,9 @@ const App: React.FC = () => {
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current)
       if (channelRef.current) supabase.removeChannel(channelRef.current)
     }
-  }, [session, fetchData, fetchConfig, setupRealtime])
+  }, [session, fetchData, setupRealtime])
+
+  useEffect(() => { if (session) fetchConfig() }, [session, fetchConfig])
 
   const parseLocalDate = (dateStr: string) => {
     if (!dateStr) return new Date(NaN)
@@ -475,7 +478,7 @@ const App: React.FC = () => {
       setSelectedProtocolo(prev => prev ? { ...prev, historico: JSON.stringify(historico) } : null)
   }
 
-  // ── Encaminhamentos ────────────────────────────────────────────────────────────────
+  // ── Encaminhamentos ──────────────────────────────────────────────────────────────────────────────────
   const handleSaveEncaminhamento = async (enc: Encaminhamento) => {
     if (bloqueadoSomenteLeitura()) return
     const now = new Date().toISOString()
@@ -593,7 +596,7 @@ const App: React.FC = () => {
   const handleSaveConfig = async (newConfig: Config) => {
     if (bloqueadoSomenteLeitura()) return
     for (const [chave, valor] of Object.entries(newConfig)) {
-      const { error } = await supabase.from('configuracoes').upsert({ chave, valor }, { onConflict: 'chave' })
+      const { error } = await supabase.from('configuracoes').upsert({ chave: prefixoConfig + chave, valor }, { onConflict: 'chave' })
       if (falhou(error, 'salvar as configurações')) return
     }
     alert('Configurações salvas com sucesso!')
@@ -636,7 +639,13 @@ const App: React.FC = () => {
           userEmail={session.user.email}
         />
         <div className="flex-1 overflow-hidden">
-          {activeTab === 'Dashboard' && (
+          {activeTab === 'Dashboard' && SO_ASSISTENCIA && (
+            <PainelAssistencia
+              tarefas={tarefas} agenda={agenda} onNavigate={handleNavigate}
+              onNavigateToTarefa={handleNavigateToTarefa} formatDate={formatDate}
+            />
+          )}
+          {activeTab === 'Dashboard' && setoresUsuario !== null && !SO_ASSISTENCIA && (
             <Dashboard
               protocolos={protocolos} tarefas={tarefas} agenda={agenda}
               pessoas={pessoas} documentos={documentos}
@@ -719,7 +728,7 @@ const App: React.FC = () => {
             />
           )}
           {activeTab === 'Configurações' && (
-            <Configuracoes config={config} onSaveConfig={handleSaveConfig} />
+            <Configuracoes config={config} onSaveConfig={handleSaveConfig} somenteLeitura={SO_ASSISTENCIA} />
           )}
         </div>
       </main>

@@ -5,13 +5,16 @@ import type { Config } from '../types'
 interface ConfiguracoesProps {
   config: Config
   onSaveConfig: (config: Config) => void
+  /** Dados definidos pelo Administrador (ex.: setor da Assistência): só mostra. */
+  somenteLeitura?: boolean
 }
 
-export const Configuracoes: React.FC<ConfiguracoesProps> = ({ config, onSaveConfig }) => {
+export const Configuracoes: React.FC<ConfiguracoesProps> = ({ config, onSaveConfig, somenteLeitura }) => {
   const [formData, setFormData] = useState<Config>(config)
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault()
+    if (somenteLeitura) return
     onSaveConfig(formData)
   }
 
@@ -19,6 +22,8 @@ export const Configuracoes: React.FC<ConfiguracoesProps> = ({ config, onSaveConf
     <div className="p-8 h-full overflow-y-auto">
       <div className="mb-8"><h1 className="text-2xl font-bold flex items-center gap-2"><Settings className="text-primary-btn" size={28} /> Configurações</h1><p className="text-text-secondary">Personalize os dados da sua instituição.</p></div>
       <form onSubmit={handleSave} className="max-w-2xl space-y-8">
+        {somenteLeitura && <p className="text-sm text-text-secondary bg-surface-card border border-gray-200 rounded-lg p-3">Estes dados são definidos pelo Administrador do sistema. Para mudar algo, fale com ele.</p>}
+        <fieldset disabled={somenteLeitura} className="space-y-8 min-w-0">
         <div className="bg-white p-8 rounded-xl shadow-sm border border-gray-100 space-y-6">
           <h3 className="font-bold text-lg">Dados Pessoais</h3>
           <div className="grid grid-cols-2 gap-6">
@@ -46,9 +51,12 @@ export const Configuracoes: React.FC<ConfiguracoesProps> = ({ config, onSaveConf
           </div>
         </div>
 
+        </fieldset>
+        {!somenteLeitura && (
         <div className="flex justify-end gap-4">
           <button type="submit" className="flex items-center gap-2 bg-primary-btn text-white px-8 py-3 rounded-lg font-bold hover:opacity-90 shadow-lg"><Save size={20} /> Salvar Configurações</button>
         </div>
+        )}
       </form>
     </div>
   )
