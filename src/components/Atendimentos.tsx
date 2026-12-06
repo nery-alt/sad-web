@@ -220,6 +220,26 @@ const Marcas: React.FC<{ valor: string[] | null | undefined; opcoes: [string, st
   </div>
 )
 
+// ---------- Tela de leitura da ficha (igual à de Pessoas/Protocolos: abre os dados; "Editar" abre o formulário) ----------
+const Cartao: React.FC<{ titulo: string; children: React.ReactNode }> = ({ titulo, children }) => (
+  <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-100">
+    <h3 className="font-bold text-sm mb-3">{titulo}</h3>
+    {children}
+  </div>
+)
+const Dado: React.FC<{ rotulo: string; valor?: React.ReactNode; largo?: boolean }> = ({ rotulo, valor, largo }) => (
+  valor === null || valor === undefined || valor === '' ? null : (
+    <div className={largo ? 'col-span-2' : ''}>
+      <p className="text-xs font-bold text-text-secondary uppercase mb-0.5">{rotulo}</p>
+      <p className="text-sm whitespace-pre-line">{valor}</p>
+    </div>
+  )
+)
+const rotuloDe = (ops: [string, string][], v: string | null | undefined) => ops.find(([k]) => k === v)?.[1] || v || ''
+const rotulosDe = (ops: [string, string][], vs: string[] | null | undefined) => (vs || []).map(v => rotuloDe(ops, v)).join(', ')
+const simNao = (v: boolean | null | undefined) => v === true ? 'Sim' : v === false ? 'Não' : ''
+const reais = (v: number | null) => v === null || v === undefined ? '' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+
 interface Props { somenteLeitura: boolean }
 
 let chaveSeq = 0
@@ -240,6 +260,7 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
   const [filtroSituacao, setFiltroSituacao] = useState('')
 
   const [aberto, setAberto] = useState(false)
+  const [verId, setVerId] = useState<number | null>(null)
   const [relatorioDe, setRelatorioDe] = useState<Atendimento | null>(null)
   const [termoDe, setTermoDe] = useState<Atendimento | null>(null)
   const [relacaoAberta, setRelacaoAberta] = useState(false)
@@ -469,6 +490,7 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
     if (!window.confirm(`Apagar o atendimento de ${a.resp_nome}? Ele sai da lista; o Administrador Geral pode restaurar.`)) return
     const { error } = await supabase.from('atendimentos').delete().eq('id', a.id)
     if (error) { alert('Não foi possível apagar: ' + error.message); return }
+    setVerId(null)
     await carregar()
   }
 
@@ -509,6 +531,161 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
     setTimeout(() => w.print(), 400)
   }
 
+  // Tela de leitura de uma ficha
+  const telaFicha = (a: Atendimento) => {
+    const ms = membros.filter(m => m.atendimento_id === a.id)
+    const gs = grupos.filter(g => g.atendimento_id === a.id)
+    const es = entregas.filter(e => e.atendimento_id === a.id)
+    const ns = encs.filter(e => e.atendimento_id === a.id)
+    const { enviado, recebido } = enviosDe(a.id)
+    const local = [a.endereco, a.bairro_comunidade].filter(Boolean).join(' · ')
+    return (
+      <div className="flex-1 overflow-y-auto pr-1">
+        <button onClick={() => setVerId(null)} className="flex items-center gap-2 text-primary-btn mb-4 hover:opacity-80 text-sm"><X size={16} /> Voltar para a lista</button>
+        <div className="flex justify-between items-start mb-4 gap-3 flex-wrap">
+          <div>
+            <h1 className="text-2xl font-bold">{a.resp_nome}</h1>
+            <div className="flex items-center gap-2 flex-wrap mt-1">
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${SITUACAO_COR[a.situacao]}`}>{SITUACAO_LABEL[a.situacao].toUpperCase()}</span>
+              {a.vulnerabilidade === 'alta' && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-error-expired/10 text-error-expired">VULNERABILIDADE ALTA</span>}
+              {recebido && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-teal-100 text-teal-700">RECEBIDA DA VISTORIA {recebido.origem_numero || ''}</span>}
+              {enviado && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-100 text-sky-700">ENVIADA À VISTORIA {enviado.destino_numero || ''}</span>}
+            </div>
+            <p className="text-text-secondary text-sm mt-1">
+              {a.protocolo || 'sem processo'} · {a.evento || 'sem evento'}{a.cobrade ? ` (COBRADE ${a.cobrade}${nomeCobrade(a.cobrade) ? ' ' + nomeCobrade(a.cobrade) : ''})` : ''}
+            </p>
+          </div>
+          <div className="flex gap-2 flex-wrap">
+            {!somenteLeitura && !enviado && !recebido && <button onClick={() => enviarParaVistoria(a)} className="flex items-center gap-1 px-3 py-1.5 border border-gray-300 text-text-secondary rounded-lg hover:bg-gray-50 text-sm" title="Enviar os dados desta ficha para o setor de Vistoria"><Send size={15} /> Enviar à Vistoria</button>}
+            <button onClick={() => setTermoDe(a)} className="flex items-center gap-1 px-3 py-1.5 border border-gray-300 text-text-secondary rounded-lg hover:bg-gray-50 text-sm"><FileSignature size={15} /> Termo de Doação</button>
+            <button onClick={() => setRelatorioDe(a)} className="flex items-center gap-1 px-3 py-1.5 bg-success text-white rounded-lg hover:opacity-90 text-sm"><FileText size={15} /> Relatório Social</button>
+            {!somenteLeitura && <button onClick={() => abrirEditar(a)} className="flex items-center gap-1 px-3 py-1.5 bg-primary-btn text-white rounded-lg hover:opacity-90 text-sm"><Pencil size={15} /> Editar</button>}
+            {!somenteLeitura && <button onClick={() => apagar(a)} className="flex items-center gap-1 px-3 py-1.5 bg-error-expired text-white rounded-lg hover:opacity-90 text-sm"><Trash2 size={15} /> Excluir</button>}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pb-6">
+          <div className="lg:col-span-2 space-y-4">
+            <div className="bg-primary-btn/5 border border-primary-btn/20 p-4 rounded-lg">
+              <h3 className="font-bold text-sm mb-3 text-primary-btn">Responsável familiar</h3>
+              <div className="grid grid-cols-2 gap-3">
+                <Dado rotulo="Nome" valor={a.resp_nome} />
+                <Dado rotulo="Parentesco" valor={a.resp_parentesco} />
+                <Dado rotulo="CPF" valor={a.resp_cpf} />
+                <Dado rotulo="RG" valor={a.resp_rg} />
+                <Dado rotulo="Nascimento" valor={a.resp_nascimento ? `${dataBR(a.resp_nascimento)} (${idade(a.resp_nascimento)})` : ''} />
+                <Dado rotulo="Estado civil" valor={a.resp_estado_civil} />
+                <Dado rotulo="Gênero" valor={a.resp_genero} />
+                <Dado rotulo="Telefone" valor={a.resp_telefone} />
+                <Dado rotulo="Endereço" valor={local} largo />
+                <Dado rotulo="Ponto de referência" valor={a.ponto_referencia} largo />
+                <Dado rotulo="Renda familiar" valor={reais(a.renda_familiar)} />
+              </div>
+            </div>
+
+            <Cartao titulo="Identificação do desastre">
+              <div className="grid grid-cols-2 gap-3">
+                <Dado rotulo="Data da ocorrência" valor={a.data_ocorrencia ? dataBR(a.data_ocorrencia) : ''} />
+                <Dado rotulo="Horário" valor={(a.hora_ocorrencia || '').slice(0, 5)} />
+                <Dado rotulo="Tipificação" valor={[rotulosDe(TIPIFICACOES, a.tipificacao), a.tipificacao_outros].filter(Boolean).join(' — ')} largo />
+                <Dado rotulo="Área afetada" valor={rotuloDe(AREAS, a.area_afetada)} />
+                <Dado rotulo="Tipo de imóvel" valor={rotuloDe(IMOVEIS, a.tipo_imovel)} />
+                <Dado rotulo="Tipo de residência" valor={[rotuloDe(RESIDENCIAS, a.tipo_residencia), a.tipo_residencia === 'outros' ? a.tipo_residencia_outros : ''].filter(Boolean).join(' — ')} />
+                <Dado rotulo="Propriedade" valor={rotuloDe(PROPRIEDADES, a.propriedade)} />
+                <Dado rotulo="Necessidades básicas" valor={rotulosDe(NECESSIDADES, a.necessidades_basicas)} />
+                <Dado rotulo="Situação da família" valor={rotulosDe(ABRIGOS, a.abrigo)} />
+                <Dado rotulo="Pessoas afetadas" valor={a.pessoas_afetadas} />
+                <Dado rotulo="Famílias afetadas" valor={a.familias_afetadas} />
+              </div>
+            </Cartao>
+
+            {(a.relato || a.danos_materiais || a.observacoes) && (
+              <Cartao titulo="Relato e danos">
+                <div className="grid grid-cols-1 gap-3">
+                  <Dado rotulo="Relato da família" valor={a.relato} />
+                  <Dado rotulo="Danos materiais" valor={a.danos_materiais} />
+                  <Dado rotulo="Observações" valor={a.observacoes} />
+                </div>
+              </Cartao>
+            )}
+
+            <Cartao titulo={`Núcleo familiar (${ms.length})`}>
+              {ms.length === 0 ? <p className="text-text-secondary italic text-sm">Ninguém adicionado.</p> : (
+                <div className="space-y-2">
+                  {ms.map((m, i) => (
+                    <div key={m.id ?? i} className="border border-gray-100 rounded p-2 text-sm">
+                      <span className="font-bold">{m.nome}</span>
+                      <span className="text-text-secondary text-xs"> · {[m.parentesco, m.nascimento ? `${dataBR(m.nascimento)} (${idade(m.nascimento)})` : '', m.cpf && `CPF ${m.cpf}`, m.rg && `RG ${m.rg}`, m.telefone, m.deficiencia && `deficiência: ${m.deficiencia}`].filter(Boolean).join(' · ')}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Cartao>
+
+            {gs.length > 0 && (
+              <Cartao titulo={`Grupos prioritários (${gs.length})`}>
+                <div className="space-y-1 text-sm">
+                  {gs.map((g, i) => <p key={g.id ?? i}><b>{rotuloDe(TIPOS_GRUPO, g.tipo)}</b>{g.nome ? ` — ${g.nome}` : ''}{g.detalhe ? ` (${g.detalhe})` : ''}</p>)}
+                </div>
+              </Cartao>
+            )}
+
+            <Cartao titulo={`Itens — pedidos e entregas (${es.length})`}>
+              {es.length === 0 ? <p className="text-text-secondary italic text-sm">Nenhum item registrado.</p> : (
+                <div className="space-y-1 text-sm">
+                  {es.map((e, i) => (
+                    <p key={e.id ?? i}>
+                      <b>{e.item}</b>: {e.quantidade} —{' '}
+                      {e.data_entrega ? <span>entregue em {dataBR(e.data_entrega)}{e.entregador ? ` por ${e.entregador}` : ''}{e.recibo_assinado ? ' (recibo assinado)' : ''}</span> : <span className="text-yellow-700">pendente</span>}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </Cartao>
+
+            <Cartao titulo={`Encaminhamentos (${ns.length})`}>
+              {ns.length === 0 ? <p className="text-text-secondary italic text-sm">Nenhum encaminhamento.</p> : (
+                <div className="space-y-1 text-sm">
+                  {ns.map((e, i) => <p key={e.id ?? i}><b>{e.orgao}</b> ({e.tipo}){e.data_encaminhamento ? ` · ${dataBR(e.data_encaminhamento)}` : ''}{e.obs ? ` — ${e.obs}` : ''}</p>)}
+                </div>
+              )}
+            </Cartao>
+          </div>
+
+          <div className="lg:col-span-1 space-y-4">
+            <Cartao titulo="Controle interno">
+              <div className="grid grid-cols-2 gap-3">
+                <Dado rotulo="Processo" valor={a.protocolo} />
+                <Dado rotulo="Situação" valor={SITUACAO_LABEL[a.situacao]} />
+                <Dado rotulo="Cadastro" valor={a.data_cadastro ? dataBR(a.data_cadastro) : ''} />
+                <Dado rotulo="Visita" valor={a.data_visita ? dataBR(a.data_visita) : 'sem visita'} />
+                <Dado rotulo="Termo de imagem" valor={a.consentimento_imagem === true ? 'Assinado' : a.consentimento_imagem === false ? 'Não assinado' : ''} />
+              </div>
+            </Cartao>
+            <Cartao titulo="Complemento da visita">
+              <div className="grid grid-cols-2 gap-3">
+                <Dado rotulo="Danos sofridos" valor={(a.danos || []).join(', ')} largo />
+                <Dado rotulo="Solicitações" valor={(a.solicitacoes || []).join(', ')} largo />
+                <Dado rotulo="Material solicitado" valor={a.material_solicitado} largo />
+                <Dado rotulo="Cômodos" valor={a.comodos} />
+                <Dado rotulo="Energia" valor={a.energia} />
+                <Dado rotulo="Água" valor={a.agua} />
+                <Dado rotulo="Saneamento" valor={a.saneamento} />
+                <Dado rotulo="Vulnerabilidade" valor={rotuloDe([['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta']], a.vulnerabilidade)} />
+                <Dado rotulo="Área de APP" valor={simNao(a.area_app)} />
+                <Dado rotulo="Acomp. psicossocial" valor={simNao(a.acomp_psicossocial)} />
+                <Dado rotulo="NASF" valor={simNao(a.nasf)} />
+              </div>
+            </Cartao>
+            <fieldset disabled className="min-w-0"><DocumentosFamilia atendimentoId={a.id} somenteLeitura /></fieldset>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const vista = verId !== null ? lista.find(a => a.id === verId) : undefined
+
   const cartao = (rotulo: string, valor: number) => (
     <div className="bg-white border border-gray-200 rounded-lg px-4 py-2 min-w-28">
       <div className="text-2xl font-bold">{valor}</div>
@@ -518,6 +695,8 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
 
   return (
     <div className="p-4 flex flex-col h-full overflow-hidden">
+      {vista && telaFicha(vista)}
+      {!vista && (<>
       <div className="flex justify-between items-center mb-3 shrink-0 flex-wrap gap-2">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2"><HeartHandshake size={24} /> Atendimentos</h1>
@@ -593,7 +772,7 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
         ) : filtrados.map(a => {
           const ents = entregasDe.get(a.id) || []
           return (
-            <div key={a.id} onClick={() => abrirEditar(a)} className="bg-white border border-gray-200 rounded-lg p-3 flex items-start gap-3 cursor-pointer hover:border-primary-btn/40">
+            <div key={a.id} onClick={() => setVerId(a.id)} className="bg-white border border-gray-200 rounded-lg p-3 flex items-start gap-3 cursor-pointer hover:border-primary-btn/40">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold">{a.resp_nome}</span>
@@ -629,6 +808,7 @@ export const Atendimentos: React.FC<Props> = ({ somenteLeitura }) => {
           )
         })}
       </div>
+      </>)}
 
       {aberto && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
