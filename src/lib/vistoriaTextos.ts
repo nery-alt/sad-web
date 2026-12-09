@@ -63,7 +63,10 @@ export interface DadosVistoria {
   documento?: string   // vistoria pedida por órgão: "Ofício nº 722/2026 – PGM"
   orgao?: string       // "Procuradoria-Geral do Município – PGM"
   iminente?: boolean   // risco iminente marcado no app
+  locais?: LocalTexto[] // vários endereços no mesmo protocolo (2 ou mais)
 }
+
+export interface LocalTexto { endereco: string; bairro: string }
 
 // "Rua: José Luciano Alves" -> "Rua José Luciano Alves"
 export const limparEndereco = (e: string) =>
@@ -84,6 +87,18 @@ const NA = /^(Rua|Avenida|Av\.|Travessa|Tv\.|Estrada|Rodovia|Alameda|Comunidade|
 const NO = /^(Beco|Ramal|Lago|Igarapé|Conjunto|Loteamento|Residencial|Porto)\b/i
 const situadoEm = (l: string) => NA.test(l) ? `na ${l}` : NO.test(l) ? `no ${l}` : `em ${l}`
 
+// "no local situado na Rua X, nº 1, bairro Centro, Tefé/AM" ou, com vários endereços,
+// "nos imóveis situados na Rua A, nº 1, bairro Centro; e na Rua B, nº 2, bairro Centro, Tefé/AM"
+function ondeFica(d: DadosVistoria): string {
+  const ls = (d.locais || []).filter(l => l.endereco.trim())
+  if (ls.length > 1) {
+    const partes = ls.map(l => situadoEm([padronizarEndereco(l.endereco), l.bairro.trim() && `bairro ${l.bairro.trim()}`].filter(Boolean).join(', ')))
+    const lista = partes.slice(0, -1).join('; ') + '; e ' + partes[partes.length - 1]
+    return `nos imóveis situados ${lista}${d.municipio.trim() ? `, ${d.municipio.trim()}` : ''}`
+  }
+  return `no local situado ${local(d) ? situadoEm(local(d)) : 'em [endereço]'}`
+}
+
 // Ocorrência no meio da frase: "MURO CAIU" -> "muro caiu"; "Ponte Vila Nova" fica como está (só a 1ª letra cai)
 function ocorrenciaNaFrase(oc: string): string {
   const t = oc.trim()
@@ -102,7 +117,7 @@ export function textoObjeto(d: DadosVistoria): string {
     ? `, em atendimento ${aoDoc} ${doc}${org && !doc.includes(org) ? `, encaminhad${aoDoc === 'à' ? 'a' : 'o'} ${fem ? 'pela' : 'pelo'} ${org}` : ''}`
     : org ? `, a pedido ${fem ? 'da' : 'do'} ${org}` : ''
   return `O presente Relatório Técnico de Vistoria tem por finalidade registrar e avaliar a ocorrência de ${oc || '[descreva a ocorrência]'} ` +
-    `no local situado ${local(d) ? situadoEm(local(d)) : 'em [endereço]'}${atendimento}, bem como subsidiar os encaminhamentos necessários.`
+    `${ondeFica(d)}${atendimento}, bem como subsidiar os encaminhamentos necessários.`
 }
 
 // Medidas de proteção imediata (vêm antes dos encaminhamentos e entram na Conclusão)
@@ -154,7 +169,7 @@ export function paragrafoEncaminhamento(orgaos: OrgaoEscolhido[], outrasMedidas 
 
 export function textoConclusao(d: DadosVistoria, orgaos: OrgaoEscolhido[], outrasMedidas = ''): string {
   const oc = ocorrenciaNaFrase(d.ocorrencia)
-  const p1 = `A vistoria registrou a ocorrência de ${oc || '[ocorrência]'} no local situado ${local(d) ? situadoEm(local(d)) : 'em [endereço]'}, conforme descrito neste relatório.`
+  const p1 = `A vistoria registrou a ocorrência de ${oc || '[ocorrência]'} ${ondeFica(d)}, conforme descrito neste relatório.`
   return `${p1}\n\n${paragrafoEncaminhamento(orgaos, outrasMedidas, d.iminente)}`
 }
 

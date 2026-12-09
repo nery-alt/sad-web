@@ -16,8 +16,11 @@ export interface DadosRelatorio {
   assinantes: Servidor[]
   visto: Visto
   dataEmissao: string                                    // AAAA-MM-DD
-  fotos: FotoLaudo[]                                     // 1 a 8, na ordem
+  fotos: FotoLaudo[]                                     // até 48, na ordem (4 por página do anexo)
 }
+
+// Até 6 endereços com 8 fotos cada
+export const MAX_FOTOS_RELATORIO = 48
 
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho',
   'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
@@ -68,7 +71,33 @@ export async function gerarRelatorioVistoria(d: DadosRelatorio): Promise<Blob> {
   const caminho = 'word/document.xml'
   let xml = await zip.file(caminho)!.async('string')
 
-  const fotos = d.fotos.slice(0, 8)
+  const fotos = d.fotos.slice(0, MAX_FOTOS_RELATORIO)
+  // O modelo traz 2 páginas de anexo (8 fotos). Com mais fotos, copia a 2ª página quantas vezes precisar,
+  // cada cópia com imagens e legendas próprias ({leg9}…, marcador {{ANEXO3_INI}}…).
+  const paginas = Math.max(2, Math.ceil(fotos.length / 4))
+  if (paginas > 2) {
+    const pb = inicioP(xml, xml.indexOf('<w:t>{{ANEXO2_INI}}</w:t>'))
+    const pc = inicioP(xml, xml.indexOf('<w:t>{{ANEXO_FIM}}</w:t>'))
+    const modelo = xml.slice(pb, pc)
+    const relsPath = 'word/_rels/document.xml.rels'
+    let rels = await zip.file(relsPath)!.async('string')
+    const vazia = await zip.file('word/media/v2_image4.jpeg')!.async('uint8array')
+    let extra = ''
+    for (let p = 2; p < paginas; p++) {
+      let pg = modelo.replace('{{ANEXO2_INI}}', `{{ANEXO${p + 1}_INI}}`)
+      for (let j = 0; j < 4; j++) {
+        const id = `rId${5000 + p * 10 + j}`
+        pg = pg.replace(`{leg${5 + j}}`, `{leg${p * 4 + 1 + j}}`).split(`r:embed="rId${912 + j}"`).join(`r:embed="${id}"`)
+        rels = rels.replace('</Relationships>', `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/anexo_p${p}_${j}.jpeg"/></Relationships>`)
+        zip.file(`word/media/anexo_p${p}_${j}.jpeg`, vazia)
+      }
+      // ids de desenho únicos em cada cópia
+      pg = pg.replace(/<wp:docPr id="(\d+)"/g, (_m, n: string) => `<wp:docPr id="${Number(n) + p * 1000}"`)
+      extra += pg
+    }
+    zip.file(relsPath, rels)
+    xml = xml.slice(0, pc) + extra + xml.slice(pc)
+  }
   const [ano, mes, dia] = d.dataEmissao.split('-')
   // solicitante e ocorrência podem ocupar mais de uma linha no quadro do topo
   const emLinhas = (rotulo: string, v: string) =>
@@ -81,7 +110,7 @@ export async function gerarRelatorioVistoria(d: DadosRelatorio): Promise<Blob> {
     visto_decreto: d.visto.decreto,
     data_extenso: `${dia} de ${MESES[Number(mes) - 1]} de ${ano}`,
   }
-  for (let k = 1; k <= 8; k++) {
+  for (let k = 1; k <= paginas * 4; k++) {
     const f = fotos[k - 1]
     valores[`leg${k}`] = f ? `Foto ${String(k).padStart(2, '0')} – ${f.legenda.trim()}` : ''
   }
@@ -117,17 +146,17 @@ export async function gerarRelatorioVistoria(d: DadosRelatorio): Promise<Blob> {
       const alvo = rels.match(new RegExp(`Id="${ids[k]}"[^>]*Target="([^"]+)"`))?.[1]
       if (alvo) zip.file(`word/${alvo}`, f.bytes)
     })
-    // página 1 = do marcador ANEXO_INI até o ANEXO2_INI; página 2 = do ANEXO2_INI até o ANEXO_FIM
-    const pa = inicioP(xml, xml.indexOf('<w:t>{{ANEXO_INI}}</w:t>'))
-    const pb = inicioP(xml, xml.indexOf('<w:t>{{ANEXO2_INI}}</w:t>'))
+    // página k = do marcador da página k até o da seguinte (o último vai até o ANEXO_FIM)
+    const marca = (k: number) => k === 0 ? '{{ANEXO_INI}}' : `{{ANEXO${k + 1}_INI}}`
+    const ini = Array.from({ length: paginas }, (_, k) => inicioP(xml, xml.indexOf(`<w:t>${marca(k)}</w:t>`)))
     const pc = inicioP(xml, xml.indexOf('<w:t>{{ANEXO_FIM}}</w:t>'))
     // legendas à esquerda e fotos sem o corte herdado do modelo (evita imagem esticada)
     const limpar = (s: string) => s.replace(/<w:jc w:val="(both|distribute)"\/>/g, '<w:jc w:val="left"/>').replace(/<a:srcRect [^>]*\/>/g, '<a:srcRect/>')
-    const pag1 = limpar(ajustarPagina(xml.slice(pa, pb), Math.min(fotos.length, 4)))
-    const pag2 = fotos.length > 4 ? limpar(ajustarPagina(xml.slice(pb, pc), fotos.length - 4)) : ''
-    xml = xml.slice(0, pa) + pag1 + pag2 + xml.slice(pc)
-    if (pag2) xml = trocarParagrafo(xml, '{{ANEXO2_INI}}', [`<w:r><w:br w:type="page"/></w:r>`])
-    xml = trocarParagrafo(xml, '{{ANEXO_INI}}', [`<w:r><w:br w:type="page"/></w:r>`])
+    const usadas = Math.ceil(fotos.length / 4)
+    const pags = ini.slice(0, usadas).map((a, k) =>
+      limpar(ajustarPagina(xml.slice(a, k + 1 < paginas ? ini[k + 1] : pc), Math.min(fotos.length - k * 4, 4))))
+    xml = xml.slice(0, ini[0]) + pags.join('') + xml.slice(pc)
+    for (let k = 0; k < usadas; k++) xml = trocarParagrafo(xml, marca(k), [`<w:r><w:br w:type="page"/></w:r>`])
     xml = trocarParagrafo(xml, '{{ANEXO_FIM}}', [''])
   }
 
