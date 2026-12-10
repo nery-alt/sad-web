@@ -1,7 +1,8 @@
 // Gera o Relatório Social da Assistência Social em Word. Usa o mesmo modelo oficial do relatório de vistoria
 // (/relatorio-vistoria.docx: cabeçalho, rodapé, marca d'água, VISTO e anexo de fotos) e troca os títulos e as seções.
-// O texto sai como RASCUNHO montado com os dados da ficha de atendimento; o que faltar fica entre
-// [[colchetes]] e sai marcado de amarelo no Word, para a assistente social completar e ajustar.
+// O texto sai como RASCUNHO montado com os dados da ficha de atendimento. O que for opcional e estiver vazio simplesmente
+// não aparece no documento; o que for indispensável fica entre [[colchetes]] só na tela (o modal avisa em vermelho e trava
+// o botão), e o Word nunca é gerado com pendência. Sem data de visita na ficha, o relatório sai como "Atendimento social".
 import JSZip from 'jszip'
 import { quebrarTopo } from './relatorioVistoria'
 import { esc, trocarParagrafo, tabelaAssinaturas, type Visto, type FotoLaudo } from './laudoAlvara'
@@ -229,7 +230,7 @@ export function montarRascunho(a: AtendimentoSocial, membros: MembroSocial[], en
   // o que a equipe anotou nas observações da ficha (estado da casa etc.) é o que foi observado no local
   const observado = aj((a.observacoes || '').trim()).split('\n').map(comPonto).join('\n')
   const visita = a.data_visita ? `A visita domiciliar foi realizada no dia ${dataExtenso(a.data_visita)}, pela equipe técnica de Assistência Social, para levantamento da situação da família.` : ''
-  const s1 = [intro, ...(visita ? [visita] : []), ...casa, observado || faltou('descrever o que foi observado no local durante a visita')]
+  const s1 = [intro, ...(visita ? [visita] : []), ...casa, ...(observado ? [observado] : [])]
 
   // 2. Descrição da situação
   const s2: string[] = []
@@ -241,13 +242,17 @@ export function montarRascunho(a: AtendimentoSocial, membros: MembroSocial[], en
   if (abr.length) s2.push(`A família encontra-se ${lista(abr)}.`)
   const perdas = ajeitarLista(a.danos_materiais || '', nomesFicha)
   if (perdas.length) s2.push('Descrição das perdas materiais:', ...perdas.map(x => `• ${x}`))
-  const relato = aj((a.relato || '').trim()).split('\n').map(comPonto).join('\n')
+  // título "RELATÓRIO SOCIAL" colado no começo do relato não faz parte do relato
+  const relatoBruto = (a.relato || '').split('\n').filter(l => !/^\s*relat[óo]rio\s+social\s*[.:]?\s*$/i.test(l)).join('\n')
+  const relato = aj(relatoBruto.trim()).split('\n').map(comPonto).join('\n')
   const relatoLinhas = relato ? relato.split('\n') : []
-  s2.push(relatoLinhas.length === 1 ? `Segundo relato do(a) responsável familiar: ${minuscula(relato)}` : relato ? `Segundo relato do(a) responsável familiar:\n${relato}` : faltou('relato dos moradores e observações da equipe sobre como o fato ocorreu'))
+  if (relatoLinhas.length === 1) s2.push(`Segundo relato do(a) responsável familiar: ${minuscula(relato)}`)
+  else if (relato) s2.push(`Segundo relato do(a) responsável familiar:\n${relato}`)
 
   // 3. Condições socioeconômicas
   const s3: string[] = []
-  s3.push(a.renda_familiar ? `Durante a avaliação social, constatou-se que a família possui renda mensal aproximada de ${reais(Number(a.renda_familiar))}, proveniente de ${faltou('informar a origem da renda')}.` : `Renda familiar: ${faltou('informar valor e origem da renda')}.`)
+  // renda em branco (ou zero, que não dá para distinguir de "não informada") não aparece; quem quiser escreve no texto
+  if (Number(a.renda_familiar) > 0) s3.push(`Durante a avaliação social, constatou-se que a família possui renda mensal aproximada de ${reais(Number(a.renda_familiar))}.`)
   // nem sempre dá para cadastrar todos no local: vale o maior entre as pessoas afetadas informadas e as cadastradas
   const nucleo = Math.max(Number(a.pessoas_afetadas) || 0, membros.length + 1)
   s3.push(`O núcleo familiar é composto por ${plural(nucleo, 'pessoa', 'pessoas')}.`)
@@ -280,7 +285,7 @@ export function montarRascunho(a: AtendimentoSocial, membros: MembroSocial[], en
   if (a.area_app) s4.push('A residência está localizada em Área de Preservação Permanente (APP).')
   if (a.acomp_psicossocial) s4.push('Identificou-se a necessidade de acompanhamento psicossocial da família.')
   if (a.nasf) s4.push('Foi indicada a avaliação do NASF.')
-  s4.push(faltou('análise técnica da assistente social: impactos emocionais, direitos comprometidos (moradia, segurança, proteção social) e vulnerabilidade temporária ou permanente'))
+  // a análise técnica da assistente social é escrita por ela nesta seção (o modal mostra a orientação, que não vai para o papel)
 
   // 5. Medidas de proteção social
   const s5: string[] = []
@@ -304,7 +309,8 @@ export function montarRascunho(a: AtendimentoSocial, membros: MembroSocial[], en
     const o = orgaoOk(e.orgao), ob = aj((e.obs || '').trim()).replace(/\.$/, '')
     s5.push(sem(ob).startsWith(sem(o)) ? `Encaminhamento ${artigo(o)} ${ob}.` : `Encaminhamento ${artigo(o)} ${o}: ${ob}.`)
   }
-  s5.push(`Este relatório é encaminhado, em caráter de urgência, ${orgaos.length ? lista(orgaos.map(o => `${artigo(o)} ${o}`)) : faltou('informar os órgãos: CRAS, SEMASC, SEMIO…')}, para ciência e adoção das providências cabíveis, em conformidade com a Lei nº 12.608/2012 e demais normativas aplicáveis à proteção e defesa dos cidadãos atingidos por desastres.`)
+  const destino = orgaos.length ? `${lista(orgaos.map(o => `${artigo(o)} ${o}`))}, ` : ''
+  s5.push(`Este relatório é encaminhado, em caráter de urgência, ${destino}para ciência e adoção das providências cabíveis, em conformidade com a Lei nº 12.608/2012 e demais normativas aplicáveis à proteção e defesa dos cidadãos atingidos por desastres.`)
 
   return [
     { titulo: 'Identificação da Ocorrência', texto: s1.join('\n') },
@@ -327,11 +333,15 @@ function enderecoEmLinhas(endereco: string): string[] {
 export function montarIdentificacao(a: AtendimentoSocial, membros: MembroSocial[], opc: { hora: string; equipe: Servidor[]; dataVisita: string | null }): string[] {
   const endereco = partesLocal(a).join(' – ')
   const nomesEquipe = opc.equipe.map(s => s.id === 'barbara' ? `Assistente Social ${s.nome}` : `Auxiliar de Serviço Social ${s.nome}`)
-  const equipe = `A equipe técnica de Assistência Social da Secretaria Municipal de Defesa Civil e Patrimonial – SEMDCEP, composta por ${lista([...nomesEquipe, 'agentes da Defesa Civil'])}, estiveram no local realizando a visita domiciliar.`
+  // sem data de visita na ficha = atendimento feito na secretaria: nada de texto de visita, data ou hora
+  const visitou = !!opc.dataVisita
+  const equipe = visitou
+    ? `A equipe técnica de Assistência Social da Secretaria Municipal de Defesa Civil e Patrimonial – SEMDCEP, composta por ${lista([...nomesEquipe, 'agentes da Defesa Civil'])}, estiveram no local realizando a visita domiciliar.`
+    : `A equipe técnica de Assistência Social da Secretaria Municipal de Defesa Civil e Patrimonial – SEMDCEP, composta por ${lista(nomesEquipe)}, realizou o atendimento social.`
   const L: string[] = [
-    '**Missão:** Visitas da Equipe de Assistência Social na residência.',
-    `**Data:** ${dataExtenso(opc.dataVisita) || faltou('data da visita')}.`,
-    `**Hora:** ${opc.hora || faltou('hora da visita')}.`,
+    visitou ? '**Missão:** Visitas da Equipe de Assistência Social na residência.' : '**Missão:** Atendimento social.',
+    ...(visitou ? [`**Data:** ${dataExtenso(opc.dataVisita)}.`] : []),
+    ...(visitou && opc.hora ? [`**Hora:** ${opc.hora}.`] : []),
     ...enderecoEmLinhas(endereco),
     '',
     '**EQUIPE DE ASSISTÊNCIA:**',
@@ -352,6 +362,11 @@ export function montarIdentificacao(a: AtendimentoSocial, membros: MembroSocial[
   }
   if (a.resp_telefone) L.push('', `**CONTATO:** ${formatarTelefone(a.resp_telefone)}`)
   return L
+}
+
+// O que ainda precisa ser completado (texto entre [[ ]]): o modal lista em vermelho e o Word só é gerado sem pendência
+export function pendenciasSocial(...blocos: (string | string[])[]): string[] {
+  return blocos.flat().flatMap(t => [...t.matchAll(/\[\[([^\]]+)\]\]/g)].map(m => m[1]))
 }
 
 // ---------- Word ----------
@@ -467,6 +482,10 @@ function prepararModelo(xml: string): string {
 }
 
 export async function gerarRelatorioSocial(d: DadosRelatorioSocial): Promise<Blob> {
+  // trava de segurança: nunca sai Word com campo amarelo ou número em branco
+  const pend = pendenciasSocial(d.identificacao, d.secoes.map(s => s.texto))
+  if (!d.numero.trim()) pend.unshift('número do relatório')
+  if (pend.length) throw new Error('ainda falta completar: ' + pend.join('; '))
   const resp = await fetch('/relatorio-vistoria.docx')
   if (!resp.ok) throw new Error('Modelo do relatório não encontrado no servidor.')
   const zip = await JSZip.loadAsync(await resp.arrayBuffer())
@@ -503,7 +522,8 @@ export async function gerarRelatorioSocial(d: DadosRelatorioSocial): Promise<Blo
       }))
     }
     blocos.push(paragrafo('**RELATÓRIO SOCIAL**', 'titulo'))
-    d.secoes.forEach((s, i) => {
+    // seção sem texto não leva título solto
+    d.secoes.filter(s => s.texto.trim()).forEach((s, i) => {
       blocos.push(protoH.replace('{{H}}', () => esc(`${i + 1}. ${s.titulo.toUpperCase()}`)))
       blocos.push(...paragrafosDe(s.texto))
     })
