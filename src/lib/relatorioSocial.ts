@@ -251,8 +251,11 @@ export function montarRascunho(a: AtendimentoSocial, membros: MembroSocial[], en
 
   // 3. Condições socioeconômicas
   const s3: string[] = []
-  // renda em branco (ou zero, que não dá para distinguir de "não informada") não aparece; quem quiser escreve no texto
-  if (Number(a.renda_familiar) > 0) s3.push(`Durante a avaliação social, constatou-se que a família possui renda mensal aproximada de ${reais(Number(a.renda_familiar))}.`)
+  // a situação de renda (sem renda, valor e fonte) é sempre citada e fica a critério da assistente social: enquanto ela não
+  // escrever (trocando o trecho entre [[ ]]), o modal avisa e o Word não sai. Zero na ficha não distingue "sem renda" de "não informada".
+  s3.push(Number(a.renda_familiar) > 0
+    ? `Durante a avaliação social, constatou-se que a família possui renda mensal aproximada de ${reais(Number(a.renda_familiar))}, proveniente de ${faltou('informar a fonte da renda')}.`
+    : `Renda familiar: ${faltou('informar a situação de renda: sem renda, ou valor e fonte da renda')}.`)
   // nem sempre dá para cadastrar todos no local: vale o maior entre as pessoas afetadas informadas e as cadastradas
   const nucleo = Math.max(Number(a.pessoas_afetadas) || 0, membros.length + 1)
   s3.push(`O núcleo familiar é composto por ${plural(nucleo, 'pessoa', 'pessoas')}.`)
