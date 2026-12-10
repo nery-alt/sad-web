@@ -5,7 +5,7 @@ import { recortarFoto, reduzirFoto } from '../lib/laudoAlvara'
 import { prepararDocumento, legendaDoc, type DocumentoFamilia, type DocumentoRel } from '../lib/documentosFamilia'
 import { BUCKET_DOCS } from './DocumentosFamilia'
 import {
-  VISTOS, SIGNATARIOS_SOCIAL, ASPECTO_FOTO_SOCIAL, ajeitarTexto, montarRascunho, montarIdentificacao, gerarRelatorioSocial, nomeArquivoRelatorioSocial,
+  VISTOS, SIGNATARIOS_SOCIAL, ASPECTO_FOTO_SOCIAL, ajeitarTexto, montarRascunho, montarIdentificacao, gerarRelatorioSocial, nomeArquivoRelatorioSocial, pendenciasSocial,
   type AtendimentoSocial, type MembroSocial, type EntregaSocial, type EncaminhamentoSocial, type GrupoSocial, type SecaoSocial,
 } from '../lib/relatorioSocial'
 
@@ -33,7 +33,8 @@ const ajeitarLegenda = (t: string) => {
 let seqFoto = 0
 
 export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros, entregas, encs, grupos, onClose }) => {
-  const [numero, setNumero] = useState('')
+  // o número do relatório é o do protocolo da ficha (ex.: 005/2026-AS); ela pode trocar se precisar
+  const [numero, setNumero] = useState((a.protocolo || '').trim())
   const [hora, setHora] = useState('')
   const [dataEmissao, setDataEmissao] = useState(hojeISO())
   const [vistoId, setVistoId] = useState(VISTOS[1].id)               // Adjunto como padrão (assinou os últimos)
@@ -59,7 +60,13 @@ export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros,
     return () => { ativo = false }
   }, [a.id])
 
-  const pendentes = useMemo(() => secoes.reduce((n, s) => n + (s.texto.match(/\[\[/g) || []).length, 0), [secoes])
+  const visitou = !!a.data_visita   // sem data de visita na ficha o relatório sai como "Atendimento social", sem data nem hora
+  // o que ainda impede de baixar (nunca sai Word com pendência): número em branco e trechos [[ ]]
+  const pendencias = useMemo(() => {
+    const equipe = SIGNATARIOS_SOCIAL.filter(s => assinam.includes(s.id))
+    const lista = pendenciasSocial(montarIdentificacao(a, membros, { hora, equipe, dataVisita: a.data_visita }), secoes.map(s => s.texto))
+    return numero.trim() ? lista : ['número do relatório', ...lista]
+  }, [a, membros, hora, assinam, secoes, numero])
 
   const toggleAssina = (id: string) => setAssinam(l => l.includes(id) ? l.filter(x => x !== id) : [...l, id])
 
@@ -100,10 +107,10 @@ export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros,
         documentos.push(await prepararDocumento(baixado.data, d))
       }
       const doc = await gerarRelatorioSocial({
-        numero: numero.trim() || '____/' + dataEmissao.slice(0, 4),
+        numero: numero.trim(),
         solicitante: a.resp_nome.trim().toUpperCase(),
         ocorrencia: ajeitarTexto((a.evento || '').trim()) || 'Atendimento social',
-        identificacao: montarIdentificacao(a, membros, { hora: hora ? `${hh}h${mm}min` : '', equipe, dataVisita: a.data_visita }),
+        identificacao: montarIdentificacao(a, membros, { hora: visitou && hora ? `${hh}h${mm}min` : '', equipe, dataVisita: a.data_visita }),
         secoes,
         // com duas pessoas, a primeira da lista sai à direita: a assistente social fica à esquerda
         assinantes: [...equipe].reverse(),
@@ -137,14 +144,19 @@ export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros,
         <div className="p-5 overflow-y-auto min-h-0 flex-1 space-y-4">
           <p className="text-sm text-text-secondary">
             O texto abaixo é um rascunho montado com os dados da ficha. Ajuste o que quiser aqui ou no Word depois.
-            O que estiver entre <b>[[ ]]</b> sai marcado de <span className="bg-yellow-200 px-1">amarelo</span> no Word, para você completar.
+            O que não tiver informação na ficha simplesmente não aparece no documento. Se faltar algo indispensável, aparece em vermelho no pé da tela e o botão só libera depois que você completar.
+          </p>
+          <p className="text-xs text-text-secondary">
+            {visitou
+              ? <>Visita registrada na ficha em <b>{a.data_visita!.split('-').reverse().join('/')}</b>: o relatório sai com data e hora da visita.</>
+              : <>Ficha <b>sem data de visita</b>: o relatório sai como <b>Atendimento social</b>, sem data nem hora de visita. Se houve visita, preencha a data da visita na ficha.</>}
           </p>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div><label className={lbl}>Nº do relatório</label>
-              <input className={inp} value={numero} onChange={e => setNumero(e.target.value)} placeholder="ex.: 50/2026" /></div>
-            <div><label className={lbl}>Hora da visita</label>
-              <input type="time" className={inp} value={hora} onChange={e => setHora(e.target.value)} /></div>
+              <input className={inp} value={numero} onChange={e => setNumero(e.target.value)} placeholder="ex.: 005/2026-AS" /></div>
+            {visitou && <div><label className={lbl}>Hora da visita</label>
+              <input type="time" className={inp} value={hora} onChange={e => setHora(e.target.value)} /></div>}
             <div><label className={lbl}>Data de emissão</label>
               <input type="date" className={inp} value={dataEmissao} onChange={e => setDataEmissao(e.target.value)} /></div>
             <div><label className={lbl}>Visto</label>
@@ -166,6 +178,7 @@ export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros,
           {secoes.map((s, i) => (
             <div key={s.titulo}>
               <label className={lbl}>{i + 1}. {s.titulo}</label>
+              {s.titulo.startsWith('Análise') && <p className="text-[11px] text-text-secondary mb-1">Escreva aqui a sua análise técnica: impactos emocionais, direitos comprometidos (moradia, segurança, proteção social) e se a vulnerabilidade é temporária ou permanente. Esta orientação não sai no documento.</p>}
               <textarea rows={Math.min(12, Math.max(4, s.texto.split('\n').length + 1))} className={inp + ' leading-relaxed'}
                 value={s.texto} onChange={e => setSecoes(l => l.map((x, k) => k === i ? { ...x, texto: e.target.value } : x))} />
             </div>
@@ -212,10 +225,12 @@ export const RelatorioSocialModal: React.FC<Props> = ({ atendimento: a, membros,
         </div>
 
         <div className="p-4 border-t flex items-center justify-between gap-2 flex-wrap">
-          <p className="text-[11px] text-text-secondary">{pendentes > 0 ? <span className="text-yellow-700">{pendentes} trecho(s) para completar (ficam em amarelo no Word).</span> : 'Nenhum trecho pendente.'}</p>
+          <p className="text-[11px] text-text-secondary">{pendencias.length > 0
+            ? <span className="text-error-expired font-bold">Falta completar: {pendencias.join('; ')}.</span>
+            : 'Tudo certo para baixar.'}</p>
           <div className="flex gap-2">
             <button onClick={onClose} className="px-4 py-2 border rounded-lg text-sm">Fechar</button>
-            <button onClick={gerar} disabled={gerando}
+            <button onClick={gerar} disabled={gerando || pendencias.length > 0}
               className="flex items-center gap-2 px-4 py-2 bg-primary-btn text-white rounded-lg font-bold text-sm disabled:opacity-50">
               <FileDown size={16} /> {gerando ? 'Gerando...' : 'Baixar Word'}
             </button>
