@@ -24,7 +24,8 @@ export const NivelDosRios: React.FC = () => {
 
   // O PostgREST costuma limitar a 1000 linhas por página — o histórico ANA sozinho tem
   // 7710 linhas, então paginamos com .range() até esgotar, em vez de confiar num único select.
-  const carregarPaginado = async <T,>(tabela: string): Promise<T[]> => {
+  // Modo antigo, uma página depois da outra (fica de reserva se o modo rápido falhar).
+  const carregarEmSequencia = async <T,>(tabela: string): Promise<T[]> => {
     const pagina = 1000
     let de = 0
     let tudo: T[] = []
@@ -36,6 +37,35 @@ export const NivelDosRios: React.FC = () => {
       de += pagina
     }
     return tudo
+  }
+
+  // Modo rápido: conta as linhas e baixa as páginas ao mesmo tempo (até 6 por vez), em vez de uma
+  // depois da outra — com internet lenta, cada ida e volta pesava. Ordena por data e id para que
+  // nenhuma linha se repita nem falte entre as páginas. Qualquer falha cai no modo antigo.
+  const carregarPaginado = async <T,>(tabela: string): Promise<T[]> => {
+    try {
+      const pagina = 1000
+      const { count, error: erroContagem } = await supabase.from(tabela).select('*', { count: 'exact', head: true })
+      if (erroContagem || count == null) throw new Error('sem contagem')
+      const total = Math.ceil(count / pagina)
+      const paginas: T[][] = new Array(total)
+      let proxima = 0
+      const trabalhar = async () => {
+        for (;;) {
+          const i = proxima++
+          if (i >= total) return
+          const de = i * pagina
+          const { data, error } = await supabase.from(tabela).select('*')
+            .order('data', { ascending: true }).order('id', { ascending: true }).range(de, de + pagina - 1)
+          if (error || !data) throw new Error('página falhou')
+          paginas[i] = data as T[]
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(6, total) }, trabalhar))
+      return paginas.flat()
+    } catch {
+      return carregarEmSequencia<T>(tabela)
+    }
   }
 
   const carregar = useCallback(async () => {
